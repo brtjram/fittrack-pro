@@ -1,4 +1,33 @@
 # FitTrack Pro
+FitTrack Pro
+An AI wellness coach that understands what you need, builds a plan around it, and changes that plan as you progress — not a static template.
+FitTrack Pro helps people who know they should train and eat better, but struggle to know what to do next, when to push harder, and when to back off. It turns workout history, weight trends, nutrition logs, and daily activity into a plan that evolves week to week and month to month.
+How the AI coach works
+1.  Understand your needs: Your goals, training history, PRs, weight trends, and daily activity from Apple Health (steps, active calories, heart rate).
+2.  Build your plan: AI-generated workout plans with progressive overload, deload weeks, and PR tracking — in PPL, Upper/Lower, Full Body, and Bro Split formats — plus daily nutrition tracking for calories, protein, carbs, and fat.
+3.  Adapt weekly and monthly: As weight trends, strength progression, and activity change, the coach adjusts calories and training load. If progress stalls or fatigue builds, it backs off with a deload rather than pushing harder by default.
+4.  Show your progress: Weight trend charts, strength progression, step tracking, and activity analysis, so you can see why a change was made.
+
+Features
+•  Workout Planner — AI-generated plans, progressive overload, deload weeks, PR tracking
+•  Nutrition Tracker — Daily food logging, macro tracking, adaptive calorie adjustments based on weight trends
+•  Analytics Dashboard — Weight trends, strength progression, daily steps, activity analysis
+•  Apple Health Sync — Steps, active calories, and heart rate via iOS Shortcuts
+•  Supplement Guide — Evidence-based recommendations tailored to your goals
+•  Mobile-first, dark mode, email/Google sign-in
+
+Evaluation — how I know the coach is helping
+Add real numbers here before publishing, rather than claiming results:
+•  Plan adherence: % of planned workouts completed, and why missed sessions happened
+•  Progression: strength and weight trend over 4, 8, and 12 weeks for test users
+•  Adaptation accuracy: % of weekly adjustments that matched the intended rule (e.g., deload when fatigue/PRs stall, increase when progression is steady)
+•  Failure cases: where the coach over- or under-adjusted, and what was changed as a result
+Guardrails
+•  FitTrack Pro is for general wellness and fitness planning, not medical advice. It does not diagnose, treat, or replace a clinician.
+•  Adaptive changes are conservative by design: load and calories move in small steps, with deloads built in.
+•  Users can always override a plan, and the coach explains the reason for a change in plain language.
+Tech stack
+Next.js 16 with App Router and TypeScript, Tailwind CSS v4, Dexie.js (IndexedDB), Recharts, Auth.js v5, Prisma v7 with SQLite.
 
 Expert workout planner, smart nutrition tracker, and analytics dashboard. Built with Next.js, TypeScript, and Tailwind CSS.
 
@@ -34,7 +63,7 @@ Expert workout planner, smart nutrition tracker, and analytics dashboard. Built 
 ```bash
 # Clone the repository
 git clone <repo-url>
-cd sales-co-pilot
+cd fittrack-pro
 
 # Install dependencies
 npm install
