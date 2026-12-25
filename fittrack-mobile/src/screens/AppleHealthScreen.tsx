@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, TouchableOpacity, Switch, Alert, ActivityIndicator, Platform, StyleSheet } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, Switch, Alert, ActivityIndicator, Platform, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronLeft, Heart, RefreshCw, CircleCheckBig, Footprints, Flame, Activity, Scale, Dumbbell, Utensils, Lock, TriangleAlert, Percent, Moon } from 'lucide-react-native';
 import { useTheme } from '../theme/useTheme';
@@ -124,7 +124,7 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
         <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.ink, flex: 1, marginLeft: 12 }}>Apple Health</Text>
       </View>
 
-      <View style={{ padding: 16, gap: 16, paddingBottom: 40 }}>
+      <ScrollView contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 40 }}>
         <View style={styles.heroRow}>
           <View style={[styles.heroIcon, { backgroundColor: 'rgba(255,78,91,0.13)' }]}>
             <Heart size={26} color={colors.danger2} strokeWidth={2.2} />
@@ -244,7 +244,7 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
             Health data stays on your phone unless you're signed in, and is never used for anything except your own targets. Revoke access any time in Settings → Privacy & Security → Health.
           </Text>
         </View>
-      </View>
+      </ScrollView>
     </View>
   );
 }
