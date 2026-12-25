@@ -50,7 +50,7 @@ Or, once published: `"command": "npx", "args": ["-y", "@fittrack/mcp-server"]`.
 | `get_fittrack_summary` | One-call snapshot: profile, current nutrition targets, recent workouts, food log, weight/activity, active transformation challenge, coaching memory. Call this first. |
 | `get_coach_memory` | Full accumulated coaching memory (preferences, constraints, insights, past actions, outcomes). |
 | `set_nutrition_targets` | Sets real daily calorie/macro targets — overrides the app's auto-calculated targets everywhere. |
-| `schedule_workout_plan` | Generates and saves the upcoming week's workouts to the training log. |
+| `schedule_workout_plan` | Generates and saves workouts for the rest of this week and all of next. Replaces upcoming sessions that haven't been started; keeps completed and past ones. |
 | `save_coaching_instructions` | Persists workout intensity/exercise overrides that affect future generated workouts. |
 | `set_ai_coach_goal` | Switches the account into AI Coach Mode with a freeform goal, which becomes the source of truth for nutrition/training instead of a fixed preset. |
 | `remember_insight` | Writes a durable fact (preference, constraint, outcome) to long-term coaching memory, shared with the in-app coach and every other connected MCP client. |

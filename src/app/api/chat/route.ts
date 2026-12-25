@@ -69,7 +69,7 @@ const saveCoachingInstructionsTool: Anthropic.Tool = {
 
 const scheduleWorkoutPlanTool: Anthropic.Tool = {
   name: 'schedule_workout_plan',
-  description: "Generate and save the user's workouts for the upcoming week directly to their training log, so a plan discussed in chat actually shows up as real scheduled sessions rather than just being talked about. Use this whenever the user asks you to plan, schedule, set up, or regenerate their workouts for the week. In AI Coach Mode, you own the training split and daily step target — the user is never asked to pick them, so set them here as part of building the plan. Feel free to prescribe extra cardio or movement sessions on top of the split when the goal calls for it (e.g. a fat-loss or endurance goal). Any active coaching intensity preferences are automatically applied.",
+  description: "Generate and save the user's workouts for the rest of this week and all of next week directly to their training log, so a plan discussed in chat actually shows up as real scheduled sessions rather than just being talked about. Use this whenever the user asks you to plan, schedule, set up, or regenerate their workouts. Sessions from today on that haven't been started are replaced; completed, started and past ones are kept. The result lists exactly what was added, replaced and kept, with dates: tell the user that, and never describe a kept session as newly scheduled. In AI Coach Mode, you own the training split and daily step target — the user is never asked to pick them, so set them here as part of building the plan. Feel free to prescribe extra cardio or movement sessions on top of the split when the goal calls for it (e.g. a fat-loss or endurance goal). Any active coaching intensity preferences are automatically applied.",
   input_schema: {
     type: 'object' as const,
     properties: {
@@ -84,11 +84,11 @@ const scheduleWorkoutPlanTool: Anthropic.Tool = {
       },
       cardioSessions: {
         type: 'array',
-        description: 'Optional standalone cardio/movement sessions to add on top of the split this week, if the goal calls for it (e.g. zone-2 cardio, incline walks). Each becomes a real scheduled session; days that already have a session are skipped.',
+        description: 'Optional standalone cardio/movement sessions to add on top of the split, if the goal calls for it (e.g. zone-2 cardio, incline walks). Each becomes a real scheduled session, once, on the day given, and can share a day with lifting. It replaces cardio already planned that day, so resend a session to change its length. A day already past moves to next week.',
         items: {
           type: 'object',
           properties: {
-            dayOffset: { type: 'number', description: '0 = Sunday of this week, 6 = Saturday.' },
+            dayOffset: { type: 'number', description: '0 = Sunday of this week, 6 = Saturday, 7 = Sunday of next week, 13 = Saturday of next week.' },
             name: { type: 'string', description: 'e.g. "Zone 2 Cardio" or "Incline Walk".' },
             durationMinutes: { type: 'number', description: 'Prescribed duration in minutes.' },
             notes: { type: 'string', description: 'Any guidance for the session (intensity, heart rate zone, etc).' },
@@ -329,7 +329,7 @@ You have long-term memory of this user from past sessions (below, if any exists)
             });
             currentProfile = result.profile;
             resultText = result.resultText;
-            succeededToolResults.set(block.name, resultText);
+            if (result.changed !== false) succeededToolResults.set(block.name, resultText);
           }
         } else if (block.name === 'set_nutrition_targets') {
           if (!currentProfile) {
@@ -382,7 +382,7 @@ You have long-term memory of this user from past sessions (below, if any exists)
       // "Applied" line is built from exactly which of these succeeded, so it
       // can't claim something stuck when the tool errored or was a no-op.
       const planToolLabels: Record<string, string> = {
-        schedule_workout_plan: "This week's workouts",
+        schedule_workout_plan: 'Workout schedule',
         set_nutrition_targets: 'Nutrition targets',
         set_ai_coach_goal: 'AI Coach goal',
       };
@@ -398,7 +398,7 @@ You have long-term memory of this user from past sessions (below, if any exists)
           stepTarget: currentProfile.stepTarget,
           applied: succeededPlanTools.map((b) => planToolLabels[b.name]),
           // Reuses each action's own resultText (already-written, human-readable
-          // detail — e.g. "Scheduled this week's workouts:\n- Jul 29: Upper Body B...")
+          // detail — e.g. "Newly scheduled (4):\n- Mon 2026-12-28: Upper Body B...")
           // as a lightweight after-the-fact "what exactly happened" instead of a
           // separate pre-apply preview step.
           details: succeededPlanTools.map((b) => succeededToolResults.get(b.name)!),

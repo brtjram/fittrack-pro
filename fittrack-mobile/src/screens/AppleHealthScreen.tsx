@@ -7,7 +7,8 @@ import { Fonts } from '../theme/fonts';
 import { SectionLabel, ListGroup, ListRow } from '../components/ui';
 import { getHealthKitStatus, setHealthKitEnabled, requestHealthKitPermissions, syncHealthKitToServer, RESYNC_DAYS, type HealthKitStatus } from '../services/healthkit';
 import * as api from '../services/api';
-import { resolveLatestBodyFat, shiftDate, toDateString } from '@fittrack/core';
+import { backfillFoodToHealth, isFoodWriteEnabled, setFoodWriteEnabled } from '../services/food-log';
+import { FOOD_BACKFILL_DAYS, resolveLatestBodyFat, shiftDate, toDateString } from '@fittrack/core';
 import type { DailyActivity } from '@fittrack/core';
 
 export function AppleHealthScreen({ navigation }: { navigation: any }) {
@@ -27,13 +28,15 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
   const [history, setHistory] = useState<DailyActivity[]>([]);
   // Range of the last sync if Health returned nothing for it.
   const [noDataDays, setNoDataDays] = useState<number | null>(null);
+  const [foodWrite, setFoodWrite] = useState(false);
+  const [backfilling, setBackfilling] = useState(false);
 
   const load = useCallback(async () => {
     try {
       // Settled independently — if the activities/weights fetch fails
       // transiently, that shouldn't blank out `status` back to its default
       // (available: false), which hides the enable toggle entirely.
-      const [hk, activities, weights] = await Promise.allSettled([
+      const [hk, activities, weights, food] = await Promise.allSettled([
         getHealthKitStatus(),
         api.getDailyActivities(7),
         // More than 1: body fat only rides along with a weigh-in on days a
@@ -41,7 +44,9 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
         // needs enough history to find the last day that had one, not just
         // whatever the single most recent weight row happens to carry.
         api.getWeightEntries(30),
+        isFoodWriteEnabled(),
       ]);
+      setFoodWrite(food.status === 'fulfilled' && food.value);
       if (hk.status === 'fulfilled') setStatus(hk.value);
       const rawActivityList = activities.status === 'fulfilled' ? activities.value : [];
       const weightList = weights.status === 'fulfilled' ? weights.value : [];
@@ -144,6 +149,35 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
         { text: 'Re-sync', style: 'destructive', onPress: () => { runSync(RESYNC_DAYS); } },
       ],
     );
+  };
+
+  const handleFoodWriteToggle = async (value: boolean) => {
+    try {
+      const on = await setFoodWriteEnabled(value);
+      setFoodWrite(on);
+      if (value && !on) {
+        Alert.alert('Permission Required', 'To add your food to Health, turn on Dietary Energy, Protein, Carbohydrates and Total Fat in Settings → Privacy & Security → Health → FitTrack Pro.');
+      }
+    } catch {
+      Alert.alert('Something Went Wrong', 'Could not change this setting. Please try again.');
+    }
+  };
+
+  const handleFoodBackfill = async () => {
+    setBackfilling(true);
+    try {
+      const count = await backfillFoodToHealth();
+      Alert.alert(
+        count === 0 ? 'Nothing to Add' : 'Food Added',
+        count === 0
+          ? `You have no food logged in the last ${FOOD_BACKFILL_DAYS} days.`
+          : `${count === 1 ? '1 food entry' : `${count} food entries`} from the last ${FOOD_BACKFILL_DAYS} days ${count === 1 ? 'is' : 'are'} in Health.`,
+      );
+    } catch {
+      Alert.alert('Could Not Add Food', 'Some food may be missing from Health. It is safe to try again: nothing is added twice.');
+    } finally {
+      setBackfilling(false);
+    }
   };
 
   const notBuilt = () => Alert.alert('Writing to Health', 'Not available yet — coming in a future update.');
@@ -292,8 +326,22 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
                 right={<Switch value={false} onValueChange={notBuilt} trackColor={{ false: colors.surfaceInset, true: colors.progress }} thumbColor={colors.mutedForeground} />} />
               <ListRow colors={colors} chevron={false} isLast
                 icon={<Utensils size={17} color={colors.mutedStrong} />} title="Nutrition" subtitle="Calories and macros you log here"
-                right={<Switch value={false} onValueChange={notBuilt} trackColor={{ false: colors.surfaceInset, true: colors.progress }} thumbColor={colors.mutedForeground} />} />
+                right={<Switch value={foodWrite} onValueChange={handleFoodWriteToggle} disabled={backfilling} trackColor={{ false: colors.surfaceInset, true: 'rgba(201,232,74,0.4)' }} thumbColor={foodWrite ? colors.progress : colors.mutedForeground} />} />
             </ListGroup>
+            {foodWrite && (
+              <TouchableOpacity
+                onPress={handleFoodBackfill}
+                disabled={backfilling}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: backfilling, busy: backfilling }}
+                style={[styles.syncBtn, { justifyContent: 'center', backgroundColor: colors.surface }]}
+              >
+                {backfilling ? <ActivityIndicator size="small" color={colors.ink} /> : <History size={14} color={colors.ink} strokeWidth={2.4} />}
+                <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12.5, color: colors.ink }}>
+                  {backfilling ? 'Adding food…' : `Add food from the last ${FOOD_BACKFILL_DAYS} days`}
+                </Text>
+              </TouchableOpacity>
+            )}
           </>
         )}
 

@@ -2,7 +2,7 @@ import type { UserProfile, WorkoutSession, WorkoutExercise, WorkoutSet } from '@
 import { getWorkoutPlan, getNextWorkoutTemplate } from '@/lib/data/workout-templates';
 import { getExerciseById } from '@/lib/data/exercises';
 import { shouldDeload, applyDeload, calculateProgression } from './progressive-overload';
-import { generateId, getWeekNumber, toDateString } from '@/lib/utils';
+import { generateId, getWeekNumber, parseDateOnly, toDateString } from '@/lib/utils';
 
 export interface CoachingNotes {
   intensityModifier?: number;
@@ -28,6 +28,7 @@ export function generateNextWorkout(
   profile: UserProfile,
   recentSessions: WorkoutSession[],
   coachingNotes?: CoachingNotes,
+  date?: string, // The day it's for, which decides the week number and deload. Defaults to today.
 ): WorkoutSession {
   const plan = getWorkoutPlan(profile.preferredSplit);
   if (!plan) {
@@ -41,7 +42,7 @@ export function generateNextWorkout(
     throw new Error('No workout template available');
   }
 
-  const today = new Date();
+  const today = date ? parseDateOnly(date) : new Date();
   const weekNumber = getWeekNumber(today);
   const isDeload = shouldDeload(weekNumber);
 

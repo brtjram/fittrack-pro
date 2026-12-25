@@ -124,7 +124,15 @@ export function requestHealthKitPermissions(): Promise<boolean> {
           hk.Constants.Permissions.Height,
           hk.Constants.Permissions.SleepAnalysis,
         ],
-        write: [],
+        // Food only: workouts and steps come from other apps (e.g. Garmin), so
+        // writing them would double-count. Denying these isn't an error here;
+        // food-log.ts checks what was allowed.
+        write: [
+          hk.Constants.Permissions.EnergyConsumed,
+          hk.Constants.Permissions.Protein,
+          hk.Constants.Permissions.Carbohydrates,
+          hk.Constants.Permissions.FatTotal,
+        ],
       },
     };
 
