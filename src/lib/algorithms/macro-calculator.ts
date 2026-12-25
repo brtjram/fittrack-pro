@@ -1,4 +1,4 @@
-import type { UserProfile, MacroTargets, WeightEntry, DailyActivity, ActivityCategory } from '@/types';
+import type { UserProfile, MacroTargets, DailyActivity, ActivityCategory } from '@/types';
 import { movingAverage } from '@/lib/utils';
 
 // Activity multipliers for Mifflin-St Jeor
@@ -83,107 +83,6 @@ export function calculateMacroTargets(profile: UserProfile): MacroTargets {
     protein,
     carbs: Math.max(carbs, 50), // Minimum 50g carbs
     fat,
-  };
-}
-
-export interface AdaptiveAdjustment {
-  newCalories: number;
-  adjustment: number;
-  reason: string;
-  shouldAdjust: boolean;
-}
-
-export function calculateAdaptiveAdjustment(
-  currentCalories: number,
-  weightEntries: WeightEntry[],
-  goal: string,
-): AdaptiveAdjustment {
-  if (weightEntries.length < 14) {
-    return {
-      newCalories: currentCalories,
-      adjustment: 0,
-      reason: 'Need at least 2 weeks of weight data for adaptive adjustment.',
-      shouldAdjust: false,
-    };
-  }
-
-  // Sort by date
-  const sorted = [...weightEntries].sort((a, b) => a.date.localeCompare(b.date));
-  const weights = sorted.map(w => w.weightLbs);
-
-  // Calculate 7-day moving averages
-  const currentWeekAvg = movingAverage(weights, 7);
-  const previousWeekAvg = movingAverage(weights.slice(0, -7), 7);
-  const weeklyChange = currentWeekAvg - previousWeekAvg;
-
-  if (goal === 'fat_loss') {
-    // Target: 0.5-0.7% body weight per week (approx 1-1.5 lbs for most)
-    if (weeklyChange > -0.5) {
-      // Weight not dropping fast enough or stalled
-      const twoWeekChange = weights.length >= 21
-        ? movingAverage(weights, 7) - movingAverage(weights.slice(0, -14), 7)
-        : weeklyChange * 2;
-
-      if (Math.abs(twoWeekChange) < 0.7) {
-        // Stalled for 2+ weeks
-        return {
-          newCalories: currentCalories - 200,
-          adjustment: -200,
-          reason: `Weight stalled for 2+ weeks (${weeklyChange > 0 ? '+' : ''}${weeklyChange.toFixed(1)} lbs/wk). Reducing by 200 calories.`,
-          shouldAdjust: true,
-        };
-      }
-      return {
-        newCalories: currentCalories - 100,
-        adjustment: -100,
-        reason: `Weight loss too slow (${weeklyChange.toFixed(1)} lbs/wk). Reducing by 100 calories.`,
-        shouldAdjust: true,
-      };
-    }
-
-    if (weeklyChange < -2.2) {
-      // Losing too fast - risk of muscle loss
-      return {
-        newCalories: currentCalories + 150,
-        adjustment: 150,
-        reason: `Weight dropping too fast (${weeklyChange.toFixed(1)} lbs/wk). Increasing by 150 calories to preserve muscle.`,
-        shouldAdjust: true,
-      };
-    }
-
-    // On track
-    return {
-      newCalories: currentCalories,
-      adjustment: 0,
-      reason: `On track! Losing ${Math.abs(weeklyChange).toFixed(1)} lbs/week (target: 0.7-1.5 lbs/wk).`,
-      shouldAdjust: false,
-    };
-  }
-
-  if (goal === 'muscle_gain') {
-    if (weeklyChange < 0.2) {
-      return {
-        newCalories: currentCalories + 150,
-        adjustment: 150,
-        reason: `Not gaining enough (${weeklyChange.toFixed(1)} lbs/wk). Increasing by 150 calories.`,
-        shouldAdjust: true,
-      };
-    }
-    if (weeklyChange > 1.1) {
-      return {
-        newCalories: currentCalories - 100,
-        adjustment: -100,
-        reason: `Gaining too fast (${weeklyChange.toFixed(1)} lbs/wk). Reducing by 100 to minimize fat gain.`,
-        shouldAdjust: true,
-      };
-    }
-  }
-
-  return {
-    newCalories: currentCalories,
-    adjustment: 0,
-    reason: 'Progress is on track. No adjustment needed.',
-    shouldAdjust: false,
   };
 }
 

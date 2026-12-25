@@ -7,7 +7,7 @@ import { Fonts } from '../theme/fonts';
 import { AppliedBanner } from '../components/ui';
 import * as api from '../services/api';
 import type { UserProfile, Goal } from '@fittrack/core';
-import { calculateTDEE, calculateBMR } from '@fittrack/core';
+import { calculateTDEE, calculateBMR, caloriesForPace, planAfterGoalEdit, readStoredPlan, toDateString } from '@fittrack/core';
 
 const GOAL_OPTIONS: { value: Goal; label: string; icon: any }[] = [
   { value: 'fat_loss', label: 'Lose fat', icon: TrendingDown },
@@ -17,14 +17,6 @@ const GOAL_OPTIONS: { value: Goal; label: string; icon: any }[] = [
 ];
 
 const PACE_OPTIONS = [0.5, 0.8, 1.2];
-const KCAL_PER_LB = 3500;
-const PACE_REASON_PREFIX = 'Goal & pace:';
-
-export function extractPace(reason: string | undefined | null): number | null {
-  if (!reason) return null;
-  const match = /Goal & pace: ([\d.]+) lb\/week/.exec(reason);
-  return match ? parseFloat(match[1]) : null;
-}
 
 export function GoalPaceScreen({ navigation }: { navigation: any }) {
   const { colors } = useTheme();
@@ -38,7 +30,7 @@ export function GoalPaceScreen({ navigation }: { navigation: any }) {
     api.getUserProfile().then((p) => {
       setProfile(p ?? api.DEFAULT_PROFILE);
       if (p) {
-        setPace(extractPace(JSON.parse(p.nutritionTargetOverride ?? 'null')?.reason) ?? 0.8);
+        setPace(readStoredPlan(p)?.pace ?? 0.8);
       }
       setLoading(false);
     });
@@ -51,9 +43,10 @@ export function GoalPaceScreen({ navigation }: { navigation: any }) {
     const tdee = calculateTDEE(profile);
     const bmr = calculateBMR(profile);
     if (!paceApplicable) return { calories: tdee, protein: null, tooLow: false, tdee, bmr };
-    const dailyDelta = Math.round((pace * KCAL_PER_LB) / 7 / 10) * 10;
-    const calories = profile.goal === 'fat_loss' ? tdee - dailyDelta : tdee + dailyDelta;
-    return { calories, dailyDelta, tooLow: profile.goal === 'fat_loss' && calories < bmr, tdee, bmr };
+    // Show what's saved for this pace, including any applied adjustment.
+    const plan = readStoredPlan(profile);
+    const calories = plan && plan.pace === pace ? plan.calories : caloriesForPace(profile, pace);
+    return { calories, tooLow: profile.goal === 'fat_loss' && calories < bmr, tdee, bmr };
   }, [profile, pace, paceApplicable]);
 
   const weightDiff = profile ? Math.abs(profile.currentWeightLbs - profile.targetWeightLbs) : 0;
@@ -66,30 +59,8 @@ export function GoalPaceScreen({ navigation }: { navigation: any }) {
     if (!profile) return;
     const { newPace, ...profilePatch } = patch;
     const nextPace = newPace ?? pace;
-    const nextProfile = { ...profile, ...profilePatch };
-    const nextPaceApplicable = nextProfile.goal === 'fat_loss' || nextProfile.goal === 'muscle_gain';
-
-    let nutritionTargetOverride = nextProfile.nutritionTargetOverride;
-    if (nextPaceApplicable) {
-      const tdee = calculateTDEE(nextProfile);
-      const dailyDelta = Math.round((nextPace * KCAL_PER_LB) / 7 / 10) * 10;
-      const calories = nextProfile.goal === 'fat_loss' ? tdee - dailyDelta : tdee + dailyDelta;
-      const weightKg = nextProfile.currentWeightLbs * 0.453592;
-      const protein = Math.round(2.2 * weightKg);
-      const fat = Math.round((calories * 0.25) / 9);
-      const carbs = Math.max(50, Math.round((calories - protein * 4 - fat * 9) / 4));
-      nutritionTargetOverride = JSON.stringify({
-        calories, protein, carbs, fat,
-        reason: `${PACE_REASON_PREFIX} ${nextPace} lb/week`,
-        setAt: new Date().toISOString().split('T')[0],
-      });
-    } else if (profilePatch.goal) {
-      // Switching to recomp/maintain drops the pace-based override — those
-      // goals use the standard fixed-percent calculation instead.
-      nutritionTargetOverride = null;
-    }
-
-    const toSave = { ...nextProfile, nutritionTargetOverride };
+    const nutritionTargetOverride = planAfterGoalEdit(profile, profilePatch, newPace, pace, toDateString());
+    const toSave = { ...profile, ...profilePatch, nutritionTargetOverride };
     setProfile(toSave);
     setPace(nextPace);
     setApplied(false);

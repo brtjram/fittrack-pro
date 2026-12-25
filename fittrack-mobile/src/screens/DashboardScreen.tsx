@@ -12,9 +12,9 @@ import { Fonts } from '../theme/fonts';
 import { Ring, Sparkline, SectionLabel, CoachBubble } from '../components/ui';
 import { HeroVisual } from '../components/HeroVisual';
 import * as api from '../services/api';
-import { calculateMacroTargets, calculateAdaptiveAdjustment } from '@fittrack/core/src/algorithms/macro-calculator';
+import { calculateMacroTargets } from '@fittrack/core/src/algorithms/macro-calculator';
 import { analyzeActivity, shouldSuggestRestDay } from '@fittrack/core/src/algorithms/activity-analyzer';
-import { roundTo, weeklyRate } from '@fittrack/core';
+import { calculateAdaptiveAdjustment, roundTo, weeklyRate } from '@fittrack/core';
 import type { WorkoutSession, WeightEntry, DailyActivity } from '@fittrack/core';
 
 // Mirrors the day-count baked into each split's label elsewhere (Settings'
@@ -90,11 +90,8 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
         const activityInsight = analyzeActivity(activities);
         const hour = new Date().getHours();
 
-        if (weightEntries.length > 0) {
-          const sorted = [...weightEntries].sort((a, b) => b.date.localeCompare(a.date));
-          const adj = calculateAdaptiveAdjustment(macros.calories, weightEntries, profile.goal);
-          if (adj.shouldAdjust) insightsList.push(adj.reason);
-        }
+        const adj = calculateAdaptiveAdjustment(profile, weightEntries, toDateString());
+        if (adj.shouldAdjust) insightsList.push(`${adj.reason} You can apply this from your profile.`);
 
         // Evening "how far behind today" comparison. Steps, weekly workout
         // pace, and protein are all the same kind of signal — you're short

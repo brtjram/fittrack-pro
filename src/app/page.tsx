@@ -13,7 +13,8 @@ import { getUserProfile } from '@/lib/stores/user-store';
 import { getRecentWorkouts } from '@/lib/stores/workout-store';
 import { getFoodLogByDate, getWeightEntries } from '@/lib/stores/nutrition-store';
 import { getDailyActivities } from '@/lib/stores/analytics-store';
-import { calculateMacroTargets, calculateAdaptiveAdjustment } from '@/lib/algorithms/macro-calculator';
+import { calculateMacroTargets } from '@/lib/algorithms/macro-calculator';
+import { calculateAdaptiveAdjustment } from '@fittrack/core';
 import { analyzeActivity, shouldSuggestRestDay } from '@/lib/algorithms/activity-analyzer';
 import type { UserProfile, WorkoutSession } from '@/types';
 import { toDateString } from '@/lib/utils';
@@ -64,9 +65,9 @@ export default function DashboardPage() {
           const sorted = [...weights].sort((a, b) => b.date.localeCompare(a.date));
           setLatestWeight(sorted[0].weightLbs);
 
-          const adj = calculateAdaptiveAdjustment(macros.calories, weights, p.goal);
+          const adj = calculateAdaptiveAdjustment(p, weights, toDateString());
           if (adj.shouldAdjust) {
-            insightsList.push(adj.reason);
+            insightsList.push(`${adj.reason} You can apply this from your profile in the mobile app.`);
           }
         }
 

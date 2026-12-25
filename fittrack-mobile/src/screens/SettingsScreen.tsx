@@ -13,10 +13,10 @@ import { SectionLabel, ListGroup, ListRow } from '../components/ui';
 import * as api from '../services/api';
 import { getHealthKitStatus } from '../services/healthkit';
 import { calculateMacroTargets } from '@fittrack/core/src/algorithms/macro-calculator';
-import { resolveCurrentWeight, roundTo, weeklyRate } from '@fittrack/core';
+import { applyAdaptiveAdjustment, calculateAdaptiveAdjustment, plannedPace } from '@fittrack/core';
+import { resolveCurrentWeight, roundTo, toDateString, weeklyRate } from '@fittrack/core';
 import type { UserProfile, WeightEntry } from '@fittrack/core';
 import type { TransformationChallenge } from '../services/api';
-import { extractPace } from './GoalPaceScreen';
 
 const SPLIT_LABEL: Record<string, string> = {
   ppl: 'PPL · 6 days', upper_lower: 'Upper/Lower · 4 days', full_body: 'Full body · 3 days', bro_split: 'Bro split · 5 days',
@@ -36,17 +36,6 @@ function goalLabel(profile: UserProfile, currentWeightLbs: number): string {
   if (profile.targetWeightLbs < currentWeightLbs) return GOAL_LABEL.fat_loss;
   if (profile.targetWeightLbs > currentWeightLbs) return GOAL_LABEL.muscle_gain;
   return GOAL_LABEL.maintain;
-}
-
-// The pace chosen on Goal & pace, if there is one. Coach and challenge modes
-// set calories directly without a pace.
-function plannedPace(profile: UserProfile): number | null {
-  if (profile.goal !== 'fat_loss' && profile.goal !== 'muscle_gain') return null;
-  try {
-    return extractPace(JSON.parse(profile.nutritionTargetOverride ?? 'null')?.reason);
-  } catch {
-    return null;
-  }
 }
 
 function trendLabel(rate: number | null): string {
@@ -71,6 +60,7 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
   const [weights, setWeights] = useState<WeightEntry[]>([]);
   const [healthStatus, setHealthStatus] = useState<{ enabled: boolean; lastSync: string | null }>({ enabled: false, lastSync: null });
   const [challenge, setChallenge] = useState<TransformationChallenge | null>(null);
+  const [applying, setApplying] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -79,7 +69,7 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
       // blank out profile/challenge data that loaded just fine.
       const [p, weights, hk, ch] = await Promise.allSettled([
         api.getUserProfile(),
-        api.getWeightEntries(14),
+        api.getWeightEntries(30),
         getHealthKitStatus(),
         api.getTransformationChallenge(),
       ]);
@@ -97,6 +87,32 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
     const unsub = navigation.addListener('focus', load);
     return unsub;
   }, [navigation, load]);
+
+  // Recomputed from fresh data so a stale screen or second tap can't apply a
+  // change twice or overwrite a plan that was edited elsewhere.
+  const applySuggestion = async (shownCalories: number) => {
+    setApplying(true);
+    try {
+      const [p, w] = await Promise.all([api.getUserProfile(), api.getWeightEntries(30)]);
+      if (!p) throw new Error('Could not load your profile. Please try again.');
+      const today = toDateString();
+      const fresh = calculateAdaptiveAdjustment(p, w, today);
+      if (!fresh.shouldAdjust || fresh.newCalories !== shownCalories) {
+        setProfile(p);
+        setWeights(w);
+        Alert.alert('Nothing was changed', 'This suggestion is out of date. Check the updated plan card.');
+        return;
+      }
+      const updated = { ...p, nutritionTargetOverride: applyAdaptiveAdjustment(p, fresh, today) };
+      await api.saveUserProfile(updated);
+      setProfile(updated);
+      setWeights(w);
+    } catch (err) {
+      Alert.alert('Could not apply', err instanceof Error ? err.message : 'Please try again.');
+    } finally {
+      setApplying(false);
+    }
+  };
 
   const handleLogout = () => {
     Alert.alert('Sign Out', 'Are you sure you want to sign out?', [
@@ -120,6 +136,7 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
   const currentWeight = profile ? resolveCurrentWeight(weights, profile.currentWeightLbs) : null;
   const macros = profile ? calculateMacroTargets(profile) : null;
   const pace = profile ? plannedPace(profile) : null;
+  const suggestion = profile ? calculateAdaptiveAdjustment(profile, weights, toDateString()) : null;
   const planSentence = profile
     ? `Goal: ${goalLabel(profile, currentWeight ?? profile.currentWeightLbs).toLowerCase()}${pace !== null ? ` at a planned ${pace} lb a week` : ''}, ${SPLIT_LABEL[profile.preferredSplit]?.toLowerCase() ?? ''}.`
     : 'Complete your profile to get a plan.';
@@ -170,6 +187,27 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
             <Pill colors={colors} label={`${Math.round(macros.protein)}g protein`} progress />
             <Pill colors={colors} label={`${currentWeight ?? profile.currentWeightLbs} → ${profile.targetWeightLbs} lb`} />
             <Pill colors={colors} label={profile.experienceLevel.charAt(0).toUpperCase() + profile.experienceLevel.slice(1)} />
+          </View>
+        )}
+        {suggestion && suggestion.status !== 'not_applicable' && (
+          <View style={[styles.suggestion, { borderTopColor: colors.hairline }]}>
+            <Text style={{ fontFamily: Fonts.sans, fontSize: 12.5, lineHeight: 18, color: colors.mutedStrong }}>{suggestion.reason}</Text>
+            {suggestion.shouldAdjust && (
+              <TouchableOpacity
+                onPress={() => applySuggestion(suggestion.newCalories)}
+                disabled={applying}
+                style={[styles.applyBtn, { backgroundColor: colors.progress, opacity: applying ? 0.6 : 1 }]}
+              >
+                <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.canvas }}>
+                  {applying ? 'Applying…' : `Apply ${suggestion.newCalories} kcal`}
+                </Text>
+              </TouchableOpacity>
+            )}
+            {profile?.goal === 'ai_coach' && (
+              <TouchableOpacity onPress={() => navigation.getParent()?.navigate('Coach')}>
+                <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 12, color: colors.signal }}>Open coach chat</Text>
+              </TouchableOpacity>
+            )}
           </View>
         )}
       </View>
@@ -260,6 +298,8 @@ const styles = StyleSheet.create({
   planCard: { marginHorizontal: 16, marginTop: 24, borderRadius: 18, padding: 19 },
   pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 14 },
   pill: { paddingHorizontal: 11, paddingVertical: 6, borderRadius: 99 },
+  suggestion: { borderTopWidth: 1, marginTop: 16, paddingTop: 14, gap: 12 },
+  applyBtn: { alignItems: 'center', borderRadius: 12, paddingVertical: 12 },
   sectionHeaderRow: { paddingHorizontal: 24, marginTop: 26, marginBottom: 12 },
   groupMargin: { marginHorizontal: 16 },
   statusDot: { width: 7, height: 7, borderRadius: 4 },
