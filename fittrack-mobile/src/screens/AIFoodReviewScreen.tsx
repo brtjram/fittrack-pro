@@ -5,7 +5,7 @@ import { X, Check, Minus, Plus, MessageSquareText } from 'lucide-react-native';
 import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
 import { PillButton } from '../components/ui';
-import * as api from '../services/api';
+import * as foodLog from '../services/food-log';
 import type { AnalyzedFoodItem } from '../services/api';
 import type { MealType } from '@fittrack/core';
 
@@ -71,7 +71,7 @@ export function AIFoodReviewScreen({ route, navigation }: { route: any; navigati
     if (includedItems.length === 0) return;
     setSaving(true);
     try {
-      await Promise.all(includedItems.map((item) => api.addFoodLogEntry({
+      await Promise.all(includedItems.map((item) => foodLog.addFoodLogEntry({
         date, foodItemId: `photo-${item.id}`, foodName: item.name, servings: 1,
         servingSizeG: item.servingSizeG || 1, meal,
         calories: item.calories, protein: item.protein, carbs: item.carbs, fat: item.fat,

@@ -136,10 +136,11 @@ function buildServer(userId: string) {
   server.registerTool(
     'schedule_workout_plan',
     {
-      title: "Schedule this week's workouts",
+      title: "Schedule workouts",
       description:
-        "Generate and save the user's workouts for the upcoming week directly to their training log in FitTrack " +
-        'Pro, so they show up as real scheduled sessions. In AI Coach Mode you own the training split and daily ' +
+        "Generate and save the user's workouts for the rest of this week and all of next week to their training log in FitTrack " +
+        'Pro, so they show up as real scheduled sessions. Sessions from today on that have not been started are replaced; ' +
+        'completed, started and past ones are kept. The result lists what was added, replaced and kept. In AI Coach Mode you own the training split and daily ' +
         'step target — set them here based on the goal. Any active coaching intensity preferences are applied automatically.',
       inputSchema: {
         split: z
@@ -152,13 +153,13 @@ function buildServer(userId: string) {
           .describe('Daily step target in AI Coach Mode — the only way it gets set, since the user has no manual step goal input in this mode.'),
         cardioSessions: z
           .array(z.object({
-            dayOffset: z.number().int().min(0).max(6).describe('0 = Sunday of this week, 6 = Saturday.'),
+            dayOffset: z.number().int().min(0).max(13).describe('0 = Sunday of this week, 6 = Saturday, 7–13 = next week.'),
             name: z.string().describe('e.g. "Zone 2 Cardio" or "Incline Walk".'),
             durationMinutes: z.number().optional().describe('Prescribed duration in minutes.'),
             notes: z.string().optional().describe('Guidance for the session (intensity, heart rate zone, etc).'),
           }))
           .optional()
-          .describe('Standalone cardio/movement sessions to add on top of the split, if the goal calls for it. Days that already have a session are skipped.'),
+          .describe('Standalone cardio/movement sessions to add on top of the split, if the goal calls for it. Each replaces cardio already planned that day; a day already past moves to next week.'),
       },
     },
     async (input) => {

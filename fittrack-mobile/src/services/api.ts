@@ -191,12 +191,22 @@ export async function getFoodLogByDateRange(startDate: string, endDate: string):
   return res.json();
 }
 
-export async function addFoodLogEntry(entry: Omit<FoodLogEntry, 'id'>): Promise<void> {
+// Unlike getFoodLogByDateRange, doesn't pass off a failure as an empty log.
+export async function getFoodLogByDateRangeOrThrow(startDate: string, endDate: string): Promise<FoodLogEntry[]> {
+  const res = await apiFetch(`/api/fitness/food-log?startDate=${startDate}&endDate=${endDate}`);
+  await throwIfNotOk(res, 'Could not load food log');
+  return res.json();
+}
+
+// Screens should use food-log.ts for these three, which also updates Apple Health.
+// Null if it was saved but the reply couldn't be read.
+export async function addFoodLogEntry(entry: Omit<FoodLogEntry, 'id'>): Promise<FoodLogEntry | null> {
   const res = await apiFetch('/api/fitness/food-log', {
     method: 'POST',
     body: JSON.stringify(entry),
   });
   await throwIfNotOk(res, 'Could not log food');
+  return res.json().catch(() => null);
 }
 
 export async function deleteFoodLogEntry(id: string): Promise<void> {

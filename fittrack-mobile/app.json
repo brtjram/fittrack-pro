@@ -24,13 +24,13 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.brtjram.fittrackpro",
-      "buildNumber": "33",
+      "buildNumber": "34",
       "config": {
         "usesNonExemptEncryption": false
       },
       "infoPlist": {
         "NSHealthShareUsageDescription": "FitTrack Pro reads your health data to track steps, calories, and weight automatically.",
-        "NSHealthUpdateUsageDescription": "FitTrack Pro can log workouts to Apple Health.",
+        "NSHealthUpdateUsageDescription": "FitTrack Pro adds the calories, protein, carbs and fat of the food you log to Apple Health.",
         "NSCameraUsageDescription": "FitTrack Pro uses your camera to photograph meals so it can estimate calories and macros, and to take progress and profile photos.",
         "NSPhotoLibraryUsageDescription": "FitTrack Pro lets you pick a photo of your meal from your library to estimate calories and macros, or a profile photo.",
         "UIBackgroundModes": [

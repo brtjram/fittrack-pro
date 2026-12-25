@@ -18,9 +18,11 @@ tested shows up as a failure, not a skip.
 | `adaptive-plan` | Calorie suggestions: real dates, cooldown, floor, Apply, planned pace kept | Runs the real `adaptive-plan.ts`; static check of the screens that use it |
 | `coach-messages` | Coach failed after 2–3 messages (`plan` sent to Anthropic) | Runs the real chat route with fakes, inspects what it forwards |
 | `coach-stream-errors` | Coach showed HTTP 500 when a stream failed | Runs the real chat route with a fake stream that fails |
+| `coach-schedule` | Coach said a plan was scheduled when nothing changed: replaces upcoming, keeps completed and past, next week, cardio, honest result | Runs the real scheduling, generator and coach action code with a fake database; static check of the chat card |
 | `calorie-deficit` | Deficit graph: unlogged, partial, surplus and estimated-burn days, goal progress | Runs the real `energy-balance.ts`; static check of the two screens |
 | `habit-detail` | Habit detail pages: average, best, streak, trend; empty, sparse and part-synced days | Runs the real `habit-stats.ts` and StackRouter; static check of the screens |
 | `health-sync` | Watch sleep split at midnight; "Re-sync last 60 days" | Runs the real `healthkit.ts` with a fake HealthKit, and `habit-stats.ts`; static check of the screen |
+| `food-health` | Logged food written to Apple Health: mapping, edit, delete, backfill, denied permission | Runs the real `health-food.ts` and `food-log.ts` with a fake native module; static check of the screens. The Swift module isn't run |
 | `avatar` | Profile picture: initials, square crop, upload, change, remove, failures | Runs the real `api.ts` against the real avatar routes with a fake database and blob store; static check of the screens |
 | `mcp-read-only` | Read-only MCP server: auth, protocol, argument checks, no private fields, every summary's numbers | Runs the real routes, auth, proxy, tools and `api.ts` with a fake database; static check of the app wiring and migration |
 | `apple-health-scroll` | Apple Health history didn't scroll | Static check of the screen source |

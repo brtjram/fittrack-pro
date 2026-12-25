@@ -1,17 +1,17 @@
 import { prisma } from '@/lib/prisma';
 import { generateNextWorkout, type CoachingNotes } from '@/lib/algorithms/workout-generator';
+import {
+  addDays, hasProgress, isCardio, planCardio, planLiftingDays, scheduleWindow,
+  type CardioSessionInput, type ScheduleOptions, type SessionRef,
+} from '@/lib/algorithms/schedule-plan';
 import { getWorkoutPlan } from '@/lib/data/workout-templates';
-import { parseExercises, generateId, getWeekNumber } from '@/lib/utils';
+import { localToday } from '@/lib/mcp/read-tools';
+import { parseExercises, generateId, getWeekNumber, parseDateOnly, toDateString } from '@/lib/utils';
 import { toCalcUserProfile, type FitnessProfileRow } from './fitness-profile-adapter';
+import type { Prisma } from '@/generated/prisma/client';
 import type { WorkoutSession } from '@/types';
 
-export interface CardioSessionInput {
-  /** 0 = Sunday of the current week, 6 = Saturday. */
-  dayOffset: number;
-  name: string;
-  durationMinutes?: number;
-  notes?: string;
-}
+export type { CardioSessionInput };
 
 // Training day offsets from Sunday for each split (0=Sun, 1=Mon, …, 6=Sat).
 // Training itself still runs Mon–Sat (Sunday stays the rest day) — only the
@@ -29,51 +29,67 @@ export function getSplitOffsets(split: string): number[] {
   return SPLIT_DAY_OFFSETS[split] ?? [1, 3, 5];
 }
 
-function getSundayOfWeek(d: Date): Date {
-  const day = d.getDay(); // 0=Sun
-  const sunday = new Date(d);
-  sunday.setDate(d.getDate() - day);
-  sunday.setHours(0, 0, 0, 0);
-  return sunday;
+/**
+ * The user's current date. The only timezone we store is the one saved with a
+ * read-only MCP token, so anyone without a token gets the server's date.
+ */
+export async function getUserToday(userId: string): Promise<string> {
+  try {
+    const token = await prisma.mcpReadToken.findUnique({ where: { userId }, select: { timezone: true } });
+    if (token) return localToday(token.timezone);
+  } catch (err) {
+    console.error('[workout-plan] could not read the timezone, using the server date:', err);
+  }
+  return toDateString();
 }
 
-function toDateString(d: Date): string {
-  return d.toISOString().split('T')[0];
+// "Before the day after" rather than "up to" so a date stored with a time on
+// the end still matches.
+const sessionsBetween = (userId: string, start: string, end: string) =>
+  prisma.workoutSession.findMany({
+    where: { userId, date: { gte: start, lt: addDays(end, 1) } },
+    orderBy: { date: 'asc' },
+  });
+
+// All or nothing, so a failure can't leave the old plan deleted with no new one.
+async function saveSchedule(userId: string, replaceIds: string[], rows: Prisma.WorkoutSessionUncheckedCreateInput[]) {
+  const creates = rows.map((data) => prisma.workoutSession.create({ data }));
+  if (replaceIds.length === 0) return creates.length > 0 ? prisma.$transaction(creates) : [];
+  const [, ...created] = await prisma.$transaction([
+    // completed: false again, in case one was finished since it was read.
+    prisma.workoutSession.deleteMany({ where: { userId, id: { in: replaceIds }, completed: false } }),
+    ...creates,
+  ]);
+  return created;
 }
 
 /**
- * Generates and saves any missing WorkoutSession rows for the upcoming training
- * week (based on the profile's preferredSplit), skipping dates that already have
- * a session. Returns all sessions for that week (existing + newly created), sorted
- * by date, with exercises parsed to objects.
+ * Generates and saves WorkoutSession rows for the profile's preferredSplit, and
+ * reports exactly what changed. By default it only fills the current week's
+ * empty training days. With replaceIncomplete, sessions from today on that
+ * haven't been started are replaced; completed, started and past ones never are.
  */
-export async function scheduleUpcomingWeek(
+export async function scheduleWorkouts(
   userId: string,
   profileRow: FitnessProfileRow & { coachingNotes: string | null },
+  { replaceIncomplete = false, weeks = 1, today = toDateString() }: ScheduleOptions = {},
 ) {
   const split = profileRow.preferredSplit;
-  const plan = getWorkoutPlan(split);
-  if (!plan) {
+  if (!getWorkoutPlan(split)) {
     throw new Error(`Unknown split: ${split}`);
   }
 
-  const weekStart = getSundayOfWeek(new Date());
-  const offsets = SPLIT_DAY_OFFSETS[split] ?? [1, 3, 5];
-  const weekDates = offsets.map((offset) => {
-    const d = new Date(weekStart);
-    d.setDate(weekStart.getDate() + offset);
-    return toDateString(d);
+  const { start, end } = scheduleWindow(today, weeks);
+  const existing = await sessionsBetween(userId, start, end);
+  const { dates, replaceable, kept } = planLiftingDays({
+    today, weeks, offsets: getSplitOffsets(split), existing, replaceIncomplete,
   });
-
-  const existingThisWeek = await prisma.workoutSession.findMany({
-    where: { userId, date: { in: weekDates } },
-  });
-  const existingDates = new Set(existingThisWeek.map((s) => s.date));
 
   const rawRecent = await prisma.workoutSession.findMany({
-    where: { userId },
+    // Sessions planned beyond this window aren't history.
+    where: { userId, date: { lt: addDays(end, 1) } },
     orderBy: { date: 'desc' },
-    take: 30,
+    take: 30 + replaceable.length,
   });
 
   const userProfile = toCalcUserProfile(profileRow);
@@ -83,103 +99,101 @@ export async function scheduleUpcomingWeek(
     try { coachingNotes = JSON.parse(profileRow.coachingNotes); } catch { /* ignore */ }
   }
 
-  let runningSessions: WorkoutSession[] = rawRecent.map((s) => ({
-    ...s,
-    exercises: parseExercises(s.exercises),
-  })) as unknown as WorkoutSession[];
+  const replaceableIds = new Set(replaceable.map((s) => s.id));
+  let runningSessions = rawRecent
+    // Cardio has no split day, so it would restart the rotation at day one.
+    .filter((s) => !replaceIncomplete || (!replaceableIds.has(s.id) && !isCardio(s)))
+    .map((s) => ({
+      ...s,
+      // A lift already under way today counts as done when picking what follows it.
+      completed: s.completed || (replaceIncomplete && s.date >= today && hasProgress(s)),
+      exercises: parseExercises(s.exercises),
+    })) as unknown as WorkoutSession[];
 
-  const seenDates = new Set<string>();
-  const results: (Omit<typeof rawRecent[0], 'exercises'> & { exercises: unknown })[] = existingThisWeek
-    .filter((s) => { if (seenDates.has(s.date)) return false; seenDates.add(s.date); return true; })
-    .map((s) => ({ ...s, exercises: typeof s.exercises === 'string' ? JSON.parse(s.exercises) : s.exercises }));
-
-  for (const date of weekDates) {
-    if (existingDates.has(date)) continue;
-
-    const generated = generateNextWorkout(userProfile, runningSessions, coachingNotes);
+  const unchanged: typeof existing = [];
+  const toCreate: WorkoutSession[] = [];
+  for (const date of dates) {
+    const generated = generateNextWorkout(userProfile, runningSessions, coachingNotes, replaceIncomplete ? date : undefined);
     generated.date = date;
 
-    const saved = await prisma.workoutSession.create({
-      data: {
-        userId,
-        sessionId: generated.sessionId,
-        date: generated.date,
-        name: generated.name,
-        splitDay: generated.splitDay,
-        exercises: JSON.stringify(generated.exercises),
-        completed: false,
-        weekNumber: generated.weekNumber,
-        isDeload: generated.isDeload,
-      },
-    });
-
-    results.push({ ...saved, exercises: generated.exercises });
-
-    // Mark completed=true for chaining — generateNextWorkout only reads completed sessions
-    // to determine the last splitDay. The DB record stays completed: false.
+    // Marked completed for chaining only: generateNextWorkout reads the last
+    // completed session to pick the next split day. When replacing, exercises are
+    // left out so loads come from real history; otherwise a deload or an
+    // intensity change would be applied again on top of itself each week.
     runningSessions = [
-      { ...generated, completed: true } as WorkoutSession,
+      { ...generated, completed: true, ...(replaceIncomplete && { exercises: [] }) },
       ...runningSessions,
     ];
+
+    const same = replaceable.find((s) =>
+      s.date === date && s.name === generated.name && s.exercises === JSON.stringify(generated.exercises));
+    if (same) unchanged.push(same);
+    else toCreate.push(generated);
   }
 
-  results.sort((a, b) => a.date.localeCompare(b.date));
-  return results;
+  const replaced = replaceable.filter((s) => !unchanged.includes(s));
+  const createdRows = toCreate.map((s) => ({
+    userId,
+    sessionId: s.sessionId,
+    date: s.date,
+    name: s.name,
+    splitDay: s.splitDay,
+    exercises: JSON.stringify(s.exercises),
+    completed: false,
+    weekNumber: s.weekNumber,
+    isDeload: s.isDeload,
+  }));
+
+  const created = await saveSchedule(userId, replaced.map((s) => s.id), createdRows);
+
+  return { created, replaced, unchanged, kept };
+}
+
+/**
+ * scheduleWorkouts() for callers that only want the resulting sessions, sorted
+ * by date, with exercises parsed to objects.
+ */
+export async function scheduleUpcomingWeek(
+  userId: string,
+  profileRow: FitnessProfileRow & { coachingNotes: string | null },
+  options: ScheduleOptions = {},
+) {
+  const { created, unchanged, kept } = await scheduleWorkouts(userId, profileRow, options);
+  return [...kept, ...unchanged, ...created]
+    .map((s) => ({ ...s, exercises: parseExercises(s.exercises) }))
+    .sort((a, b) => a.date.localeCompare(b.date));
 }
 
 /**
  * Adds standalone cardio/movement sessions on top of the split (e.g. extra
- * NEAT, zone-2 cardio the AI coach decides a goal needs) — skips any day that
- * already has a session so it never clobbers a split training day. No new
- * exercise-type machinery needed: these are just WorkoutSession rows with no
- * strength exercises, so they show up in history/dashboard like any other
- * logged session.
+ * NEAT, zone-2 cardio the AI coach decides a goal needs). See planCardio() for
+ * the rules. No new exercise-type machinery needed: these are just
+ * WorkoutSession rows with no strength exercises, so they show up in
+ * history/dashboard like any other logged session.
  */
 export async function scheduleCardioSessions(
   userId: string,
-  cardioSessions: CardioSessionInput[],
-): Promise<Array<{ date: string; name: string }>> {
-  if (cardioSessions.length === 0) return [];
+  requests: CardioSessionInput[],
+  { weeks = 1, today = toDateString(), onlyFreeDays = false }: Pick<ScheduleOptions, 'weeks' | 'today'> & { onlyFreeDays?: boolean } = {},
+) {
+  const { start, end } = scheduleWindow(today, weeks);
+  const existing = requests.length > 0 ? await sessionsBetween(userId, start, end) : [];
+  const { create, replace, skipped } = planCardio({ today, weeks, requests, existing, onlyFreeDays });
 
-  const weekStart = getSundayOfWeek(new Date());
-  const weekNumber = getWeekNumber(weekStart);
+  await saveSchedule(userId, replace.map((s) => s.id), create.map(({ date, input }) => ({
+    userId,
+    sessionId: generateId(),
+    date,
+    name: input.name,
+    splitDay: 'cardio',
+    exercises: '[]',
+    duration: input.durationMinutes,
+    completed: false,
+    weekNumber: getWeekNumber(parseDateOnly(date)),
+    isDeload: false,
+    notes: input.notes,
+  })));
 
-  const dates = cardioSessions.map((c) => {
-    const d = new Date(weekStart);
-    d.setDate(weekStart.getDate() + Math.min(Math.max(c.dayOffset, 0), 6));
-    return toDateString(d);
-  });
-
-  const existing = await prisma.workoutSession.findMany({
-    where: { userId, date: { in: dates } },
-    select: { date: true },
-  });
-  const existingDates = new Set(existing.map((s) => s.date));
-
-  const created: Array<{ date: string; name: string }> = [];
-  for (let i = 0; i < cardioSessions.length; i++) {
-    const date = dates[i];
-    if (existingDates.has(date)) continue; // don't clobber an existing split/logged day
-
-    const cardio = cardioSessions[i];
-    await prisma.workoutSession.create({
-      data: {
-        userId,
-        sessionId: generateId(),
-        date,
-        name: cardio.name,
-        splitDay: 'cardio',
-        exercises: '[]',
-        duration: cardio.durationMinutes,
-        completed: false,
-        weekNumber,
-        isDeload: false,
-        notes: cardio.notes,
-      },
-    });
-    created.push({ date, name: cardio.name });
-    existingDates.add(date); // guard against duplicate dayOffsets in the same call
-  }
-
-  return created;
+  const created: SessionRef[] = create.map(({ date, input }) => ({ date, name: input.name }));
+  return { created, replaced: replace, skipped };
 }

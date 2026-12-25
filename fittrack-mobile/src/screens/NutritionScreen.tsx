@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight, Plus, Minus } from 'lucide-react-native';
 import { useTheme } from '../theme/useTheme';
 import { Ring, SwipeToDelete, CoachBubble } from '../components/ui';
 import * as api from '../services/api';
+import * as foodLog from '../services/food-log';
 import { calculateMacroTargets } from '@fittrack/core/src/algorithms/macro-calculator';
 import type { FoodLogEntry, MacroTargets } from '@fittrack/core';
 
@@ -65,7 +66,7 @@ export function NutritionScreen({ navigation }: { navigation: any }) {
   const isToday = date === toDateString();
 
   const handleDeleteEntry = async (id: string) => {
-    await api.deleteFoodLogEntry(id);
+    await foodLog.deleteFoodLogEntry(id);
     loadData();
   };
 
@@ -77,7 +78,7 @@ export function NutritionScreen({ navigation }: { navigation: any }) {
   const saveEditServings = async (entry: FoodLogEntry, servings: number) => {
     if (!entry.id || servings <= 0) return;
     const factor = servings / (entry.servings || 1);
-    await api.updateFoodLogEntry(entry.id, {
+    await foodLog.updateFoodLogEntry({ ...entry, id: entry.id }, {
       servings,
       calories: entry.calories * factor,
       protein: entry.protein * factor,

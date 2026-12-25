@@ -3,7 +3,8 @@ import { calculateMacroTargets, calculateTDEE } from '@/lib/algorithms/macro-cal
 import { getChallengePhase } from '@/lib/algorithms/challenge-phases';
 import { computeStepTarget } from '@/lib/algorithms/step-target';
 import { getWorkoutPlan } from '@/lib/data/workout-templates';
-import { scheduleUpcomingWeek, scheduleCardioSessions, getSplitOffsets, type CardioSessionInput } from './workout-plan-service';
+import { describeSchedule, hasProgress, scheduleChanged, type ScheduleOptions } from '@/lib/algorithms/schedule-plan';
+import { getSplitOffsets, getUserToday, scheduleCardioSessions, scheduleWorkouts, type CardioSessionInput } from './workout-plan-service';
 import { toCalcUserProfile } from './fitness-profile-adapter';
 import { addCoachMemory } from './coach-memory-service';
 import type { FitnessProfile } from '@/generated/prisma/client';
@@ -41,6 +42,8 @@ export function formatCoachingNotes(notes: CoachingNotes): string {
 export interface ActionResult {
   resultText: string;
   profile: FitnessProfile;
+  /** False when the action ran but had nothing to change. */
+  changed?: boolean;
 }
 
 export async function saveCoachingInstructionsAction(
@@ -82,10 +85,15 @@ export async function saveCoachingInstructionsAction(
   return { resultText: 'Instructions saved successfully. These will now affect future workout generation.', profile: updated };
 }
 
+// The coach plans the rest of this week and all of next, replacing what hasn't
+// been started. Only filling empty days would ignore any request to change a plan.
+const COACH_SCHEDULE: ScheduleOptions = { replaceIncomplete: true, weeks: 2 };
+
 export async function scheduleWorkoutPlanAction(
   userId: string,
   profile: FitnessProfile,
   input: { split?: WorkoutSplit; stepTarget?: number; cardioSessions?: CardioSessionInput[] },
+  schedule: ScheduleOptions = COACH_SCHEDULE,
 ): Promise<ActionResult> {
   let current = profile;
 
@@ -105,28 +113,44 @@ export async function scheduleWorkoutPlanAction(
     return { resultText: `Could not schedule workouts: unknown split "${current.preferredSplit}".`, profile: current };
   }
 
-  const sessions = await scheduleUpcomingWeek(userId, current);
-  const cardioAdded = input.cardioSessions?.length
-    ? await scheduleCardioSessions(userId, input.cardioSessions)
-    : [];
+  const options = { ...schedule, today: schedule.today ?? await getUserToday(userId) };
+  const lifting = await scheduleWorkouts(userId, current, options);
+  const cardio = await scheduleCardioSessions(userId, input.cardioSessions ?? [], {
+    ...options, onlyFreeDays: !options.replaceIncomplete,
+  });
 
-  const memoryParts = [`Scheduled a week of ${current.preferredSplit} workouts (${sessions.length} sessions)`];
-  if (profileUpdate.stepTarget !== undefined) memoryParts.push(`step target set to ${profileUpdate.stepTarget}/day`);
-  if (cardioAdded.length > 0) memoryParts.push(`added ${cardioAdded.length} cardio session(s)`);
-  await addCoachMemory(userId, { category: 'action', content: `${memoryParts.join('; ')}.` });
+  const replacedCardio = new Set(cardio.replaced.map((s) => s.id));
+  const outcome = {
+    created: [...lifting.created, ...cardio.created],
+    replaced: [...lifting.replaced, ...cardio.replaced],
+    kept: [...lifting.kept, ...lifting.unchanged]
+      .filter((s) => !replacedCardio.has(s.id))
+      .map((s) => ({ date: s.date, name: s.name, completed: s.completed, started: hasProgress(s) })),
+    skipped: cardio.skipped,
+  };
 
-  const resultLines = [
-    `Scheduled this week's workouts:`,
-    `- ${sessions.map((s) => `${s.date}: ${s.name}`).join('\n- ')}`,
-  ];
-  if (cardioAdded.length > 0) {
-    resultLines.push(`\nAdded cardio:\n- ${cardioAdded.map((c) => `${c.date}: ${c.name}`).join('\n- ')}`);
+  const settings: string[] = [];
+  if (current.preferredSplit !== profile.preferredSplit) {
+    settings.push(`Training split changed from ${profile.preferredSplit} to ${current.preferredSplit}.`);
   }
-  if (profileUpdate.stepTarget !== undefined) {
-    resultLines.push(`\nDaily step target set to ${profileUpdate.stepTarget.toLocaleString()}.`);
+  if (current.stepTarget !== profile.stepTarget) {
+    settings.push(`Daily step target set to ${current.stepTarget.toLocaleString()}.`);
+  } else if (input.stepTarget !== undefined) {
+    settings.push(`Daily step target was already ${current.stepTarget.toLocaleString()}.`);
   }
 
-  return { resultText: resultLines.join('\n'), profile: current };
+  const settingsChanged = current.preferredSplit !== profile.preferredSplit || current.stepTarget !== profile.stepTarget;
+  const changed = scheduleChanged(outcome) || settingsChanged;
+  if (changed) {
+    const memoryParts = [
+      `${current.preferredSplit} plan: scheduled ${outcome.created.length} session(s), replaced ${outcome.replaced.length}`,
+    ];
+    if (cardio.created.length > 0) memoryParts.push(`${cardio.created.length} of the new ones cardio`);
+    if (current.stepTarget !== profile.stepTarget) memoryParts.push(`step target set to ${current.stepTarget}/day`);
+    await addCoachMemory(userId, { category: 'action', content: `${memoryParts.join('; ')}.` });
+  }
+
+  return { resultText: [describeSchedule(outcome), ...settings].join('\n\n'), profile: current, changed };
 }
 
 export async function setNutritionTargetsAction(
@@ -235,7 +259,7 @@ export async function applyTransformationChallengePhaseAction(
   const workoutResult = await scheduleWorkoutPlanAction(userId, current, {
     stepTarget: phase.targets.steps,
     cardioSessions,
-  });
+  }, {}); // Runs by itself each week, so it only fills empty days; nobody asked for a new plan.
   current = workoutResult.profile;
 
   await addCoachMemory(userId, {

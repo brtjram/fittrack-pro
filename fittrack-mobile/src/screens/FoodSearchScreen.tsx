@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronLeft, ChevronRight, Plus, Search, Clock, Camera, ScanBarcode } from 'lucide-react-native';
 import { useTheme } from '../theme/useTheme';
 import * as api from '../services/api';
+import * as foodLog from '../services/food-log';
 import { foods as COMMON_FOODS } from '@fittrack/core/src/data/foods';
 import type { FoodItem, MealType } from '@fittrack/core';
 
@@ -55,7 +56,7 @@ export function FoodSearchScreen({ navigation, route }: { navigation: any; route
 
   const handleAddFood = async (food: FoodItem, servings: number) => {
     const factor = (food.servingSizeG * servings) / 100;
-    await api.addFoodLogEntry({
+    await foodLog.addFoodLogEntry({
       date,
       foodItemId: food.id,
       foodName: food.name,
