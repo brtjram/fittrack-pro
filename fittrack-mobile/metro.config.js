@@ -10,6 +10,7 @@ const config = getDefaultConfig(projectRoot);
 config.watchFolders = [workspaceRoot];
 
 // Resolve @fittrack/core to the local package
+config.resolver.nodeModulesPaths = [path.resolve(projectRoot, 'node_modules')];
 config.resolver.extraNodeModules = {
   '@fittrack/core': path.resolve(workspaceRoot, 'packages/core'),
 };
