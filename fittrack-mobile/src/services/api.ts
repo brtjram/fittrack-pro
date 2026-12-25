@@ -1,7 +1,7 @@
 import type {
   UserProfile, WorkoutSession, PersonalRecord,
   FoodLogEntry, WeightEntry, DailyActivity,
-  NutritionAdjustment, FoodItem,
+  NutritionAdjustment, FoodItem, DateMove,
 } from '@fittrack/core';
 import { getToken } from './auth-storage';
 import { avatarImagePath, avatarUploadBody } from './avatar';
@@ -140,6 +140,21 @@ export async function saveWorkout(session: WorkoutSession): Promise<void> {
     body: JSON.stringify(session),
   });
   await throwIfNotOk(res, 'Could not save workout');
+}
+
+// The server decides what happens if that day is taken; `moves` lists every
+// workout whose date changed. Safe to repeat: a second call changes nothing.
+export async function rescheduleWorkout(
+  sessionId: string,
+  date: string,
+  today: string,
+): Promise<{ mode: 'unchanged' | 'move' | 'swap' | 'stack'; moves: DateMove[] }> {
+  const res = await apiFetch('/api/fitness/workouts', {
+    method: 'PATCH',
+    body: JSON.stringify({ sessionId, date, today }),
+  });
+  await throwIfNotOk(res, 'Could not move workout');
+  return res.json();
 }
 
 export async function deleteWorkout(sessionId: string): Promise<void> {

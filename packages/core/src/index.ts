@@ -11,6 +11,8 @@ export * from './algorithms/health-food';
 export * from './algorithms/workout-generator';
 export * from './algorithms/activity-analyzer';
 export * from './algorithms/challenge-phases';
+export * from './algorithms/reschedule';
+export * from './algorithms/overload-readout';
 
 // Utils
 export * from './utils';

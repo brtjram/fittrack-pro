@@ -4,10 +4,11 @@ import {
   ActivityIndicator, RefreshControl, Alert, StyleSheet,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Dumbbell, Trash2, RotateCcw, CheckCircle, ChevronRight, Zap, Calendar } from 'lucide-react-native';
+import { Dumbbell, Trash2, RotateCcw, CheckCircle, ChevronRight, Zap, Calendar, CalendarClock } from 'lucide-react-native';
 import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
 import { SectionLabel, PillButton, SwipeToDelete, CoachBubble } from '../components/ui';
+import { ReschedulePanel } from '../components/ReschedulePanel';
 import * as api from '../services/api';
 import type { WorkoutSession } from '@fittrack/core';
 
@@ -29,6 +30,8 @@ export function WorkoutsScreen({ navigation }: { navigation: any }) {
   const [refreshing, setRefreshing] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [generatingWeek, setGeneratingWeek] = useState(false);
+  const [reschedulingId, setReschedulingId] = useState<string | null>(null);
+  const [movingTo, setMovingTo] = useState<string | null>(null);
   // Deletion is deferred: tapping "Delete" removes the card from view immediately
   // and shows it under "Deleted", but the actual server-side delete (which is
   // permanent — there's no server-side trash/soft-delete) only fires after this
@@ -134,6 +137,24 @@ export function WorkoutsScreen({ navigation }: { navigation: any }) {
     setWorkouts((prev) => [...prev, workout].sort((a, b) => b.date.localeCompare(a.date)));
   }, [deletedWorkouts]);
 
+  const handleReschedule = useCallback(async (sessionId: string, date: string) => {
+    setMovingTo(date);
+    try {
+      const { moves } = await api.rescheduleWorkout(sessionId, date, toDateString());
+      const newDates = new Map(moves.map((m) => [m.sessionId, m.to]));
+      // Applied here rather than reloading, which would bring back workouts
+      // still in their delete grace period.
+      const applyMoves = (list: WorkoutSession[]) => list.map((w) => ({ ...w, date: newDates.get(w.sessionId) ?? w.date }));
+      setWorkouts((prev) => applyMoves(prev).sort((a, b) => b.date.localeCompare(a.date)));
+      setDeletedWorkouts(applyMoves);
+      setReschedulingId(null);
+    } catch (e) {
+      Alert.alert('Not Moved', e instanceof Error ? e.message : 'Could not move this workout. Please try again.');
+    } finally {
+      setMovingTo(null);
+    }
+  }, []);
+
   const today = toDateString();
   const todayWorkouts = workouts.filter((w) => w.date === today && !w.completed);
   // Completed or not, a session already dated today means there's nothing
@@ -162,6 +183,7 @@ export function WorkoutsScreen({ navigation }: { navigation: any }) {
     const exerciseCount = session.exercises.length;
     const completedCount = session.exercises.filter((e) => e.sets.every((s) => s.completed)).length;
     const isToday = session.date === today;
+    const rescheduling = reschedulingId === session.sessionId;
 
     return (
       <View key={session.sessionId} style={{ marginBottom: 12 }}>
@@ -199,6 +221,29 @@ export function WorkoutsScreen({ navigation }: { navigation: any }) {
             </View>
           </TouchableOpacity>
         </SwipeToDelete>
+        {!session.completed && (
+          <TouchableOpacity
+            onPress={() => setReschedulingId(rescheduling ? null : session.sessionId)}
+            disabled={movingTo !== null}
+            accessibilityRole="button"
+            accessibilityLabel={rescheduling ? 'Cancel rescheduling' : `Reschedule ${session.name}`}
+            accessibilityState={{ expanded: rescheduling }}
+            style={styles.rescheduleBtn}
+            activeOpacity={0.7}
+          >
+            <CalendarClock size={14} color={colors.mutedStrong} />
+            <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12.5, color: colors.mutedStrong }}>{rescheduling ? 'Cancel' : 'Reschedule'}</Text>
+          </TouchableOpacity>
+        )}
+        {rescheduling && !session.completed && (
+          <ReschedulePanel
+            session={session}
+            workouts={workouts}
+            colors={colors}
+            movingTo={movingTo}
+            onMove={(date) => handleReschedule(session.sessionId, date)}
+          />
+        )}
       </View>
     );
   };
@@ -339,6 +384,7 @@ const styles = StyleSheet.create({
   cardMeta: { fontFamily: Fonts.sans, fontSize: 12.5 },
   cardRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   cardProgress: { fontFamily: Fonts.sansSemiBold, fontSize: 13 },
+  rescheduleBtn: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-end', gap: 6, paddingHorizontal: 10, paddingVertical: 10 },
   deletedToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 10 },
   deletedCard: {
     flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderStyle: 'dashed',

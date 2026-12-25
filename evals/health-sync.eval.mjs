@@ -105,7 +105,7 @@ describe(`health sync: range [${TARGET}]`, () => {
 
 describe(`health sync: screen (static) [${TARGET}]`, () => {
   const screen = readSource('fittrack-mobile/src/screens/AppleHealthScreen.tsx');
-  const resync = screen.slice(screen.indexOf('const handleResync'), screen.indexOf('const notBuilt'));
+  const resync = screen.slice(screen.indexOf('const handleResync'), screen.indexOf('const handleFoodWriteToggle'));
 
   it('"Sync now" still syncs 7 days', () => {
     assert.match(screen, /const handleSync = \(\) => runSync\(7\);/);

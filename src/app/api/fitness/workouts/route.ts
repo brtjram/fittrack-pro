@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserId } from '@/lib/api-auth';
 import { prisma } from '@/lib/prisma';
+import { getWeekNumber, parseDateOnly, toDateString } from '@/lib/utils';
+import { RESCHEDULE_ERRORS, isCalendarDate, planReschedule, shiftDate } from '@fittrack/core';
 
 export async function GET(request: NextRequest) {
   const userId = await getAuthUserId();
@@ -70,6 +72,55 @@ export async function POST(request: NextRequest) {
     },
   });
   return NextResponse.json(created);
+}
+
+/**
+ * Moves an incomplete session to another day: { sessionId, date, today }. The
+ * rules, including what happens if that day is taken, are in planReschedule().
+ * Returns { mode, moves } so the app can update what it shows.
+ */
+export async function PATCH(request: NextRequest) {
+  const userId = await getAuthUserId();
+  if (userId instanceof NextResponse) return userId;
+
+  const body = await request.json().catch(() => null);
+  const sessionId = body?.sessionId;
+  const date = body?.date;
+  if (typeof sessionId !== 'string' || !sessionId) {
+    return NextResponse.json({ error: 'sessionId required' }, { status: 400 });
+  }
+  if (!isCalendarDate(date)) {
+    return NextResponse.json({ error: RESCHEDULE_ERRORS.invalid_date }, { status: 400 });
+  }
+  // The user's date can be a day either side of the server's, never more.
+  const serverToday = toDateString();
+  const today = isCalendarDate(body.today) && body.today >= shiftDate(serverToday, -1) && body.today <= shiftDate(serverToday, 1)
+    ? body.today
+    : serverToday;
+
+  const sessions = await prisma.workoutSession.findMany({
+    // Up to the day after, so a date stored with a time on the end still matches.
+    where: { userId, OR: [{ sessionId }, { date: { gte: date, lt: shiftDate(date, 1) } }] },
+    orderBy: { createdAt: 'asc' },
+  });
+  const plan = planReschedule({ sessions, sessionId, to: date, today });
+  if (!plan.ok) {
+    const status = { not_found: 404, completed: 409, invalid_date: 400, past_date: 400, too_far: 400 }[plan.reason];
+    return NextResponse.json({ error: RESCHEDULE_ERRORS[plan.reason] }, { status });
+  }
+
+  try {
+    // Both halves of a swap or neither. A session that was finished, moved or
+    // deleted since it was read doesn't match, which cancels the whole thing.
+    await prisma.$transaction(plan.moves.map((move) => prisma.workoutSession.update({
+      where: { sessionId: move.sessionId, userId, completed: false, date: move.from },
+      data: { date: move.to, weekNumber: getWeekNumber(parseDateOnly(move.to)) },
+    })));
+  } catch (err) {
+    if ((err as { code?: string }).code !== 'P2025') throw err; // P2025: no matching row
+    return NextResponse.json({ error: 'This workout just changed. Refresh and try again.' }, { status: 409 });
+  }
+  return NextResponse.json({ mode: plan.mode, moves: plan.moves });
 }
 
 export async function DELETE(request: NextRequest) {

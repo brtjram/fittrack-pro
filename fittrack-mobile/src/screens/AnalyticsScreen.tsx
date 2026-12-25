@@ -7,9 +7,10 @@ import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
 import { SectionLabel, Sparkline, TrendLineChart, TargetBarChart, PillButton, ListGroup, ListRow, NumberBubble } from '../components/ui';
 import { CalorieDeficitCard, DEFICIT_MAX_DAYS } from '../components/CalorieDeficitCard';
+import { OverloadCard } from '../components/OverloadCard';
 import * as api from '../services/api';
 import { getLastHealthSyncDate } from '../services/healthkit';
-import { shiftDate, toDateString, resolveCurrentWeight, resolveLatestBodyFat, convertWeight, weeklyRate, habitTarget, meetsHabitGoal, DEFAULT_STEP_TARGET, DEFAULT_SLEEP_TARGET_HOURS } from '@fittrack/core';
+import { shiftDate, toDateString, resolveCurrentWeight, resolveLatestBodyFat, convertWeight, weeklyRate, habitTarget, meetsHabitGoal, DEFAULT_STEP_TARGET, DEFAULT_SLEEP_TARGET_HOURS, overloadReadouts, recoveryNote } from '@fittrack/core';
 import type { WeightEntry, DailyActivity, WorkoutSession, UserProfile, FoodLogEntry, HabitId } from '@fittrack/core';
 
 type TabId = 'body' | 'strength' | 'habits';
@@ -250,6 +251,7 @@ export function AnalyticsScreen({ navigation, route }: { navigation: any; route?
 
   const liftTrends = buildLiftTrends(workouts);
   const mainLifts = liftTrends.slice(0, 3);
+  const readouts = overloadReadouts(workouts, toDateString());
 
   return (
     <ScrollView
@@ -471,11 +473,24 @@ export function AnalyticsScreen({ navigation, route }: { navigation: any; route?
           {liftTrends.length === 0 ? (
             <EmptyState colors={colors} text="Complete workouts to see strength trends." />
           ) : (
-            <View style={[styles.card, { backgroundColor: colors.surface, marginHorizontal: 16, padding: 0 }]}>
-              {liftTrends.map((lift, i) => (
-                <LiftRow key={lift.exerciseId} lift={lift} colors={colors} isLast={i === liftTrends.length - 1} navigation={navigation} />
-              ))}
-            </View>
+            <>
+              {readouts.length > 0 && (
+                <View style={{ marginHorizontal: 16, marginBottom: 24 }}>
+                  <OverloadCard
+                    readouts={readouts}
+                    recovery={recoveryNote({ profile, activities: validActivities, foodLogs, today: toDateString() })}
+                    colors={colors}
+                    onOpen={(r) => navigation.navigate('StrengthDetail', { exerciseId: r.exerciseId, exerciseName: r.exerciseName })}
+                  />
+                </View>
+              )}
+              <SectionLabel colors={colors} style={{ marginHorizontal: 20, marginBottom: 12 }}>Strength over time</SectionLabel>
+              <View style={[styles.card, { backgroundColor: colors.surface, marginHorizontal: 16, padding: 0 }]}>
+                {liftTrends.map((lift, i) => (
+                  <LiftRow key={lift.exerciseId} lift={lift} colors={colors} isLast={i === liftTrends.length - 1} navigation={navigation} />
+                ))}
+              </View>
+            </>
           )}
         </View>
       )}
