@@ -14,6 +14,7 @@ import {
 } from '@/lib/services/coach-actions-service';
 import { getChallengePhase } from '@/lib/algorithms/challenge-phases';
 import { modelContext, type ChatTurn } from '@/lib/algorithms/coach-thread';
+import { NarrationFilter, stripToolNarration } from '@/lib/algorithms/coach-narration';
 import { clearCoachThread, getCoachThread, saveCoachExchange } from '@/lib/services/coach-thread-service';
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
@@ -225,6 +226,8 @@ IMPORTANT: These tools make changes that actually take effect in the app, not ju
 - remember_insight: user reveals an injury, allergy, preference, or the outcome of something you tried — save it so it shapes advice in every future session, not just this one.
 Confirm to the user what you've saved/scheduled after calling a tool.
 
+Never narrate your tool use. Do not write things like "[Calling save_coaching_instructions: ...]" or parenthetical asides about what you are calling, saving or scheduling internally, and never mention tool names. The user should only see natural coaching conversation: say what you're doing in plain words if needed ("I'll save that now"), use the tool silently, then confirm the result.
+
 You have long-term memory of this user from past sessions (below, if any exists). Actively use it: reference what's worked or hasn't, respect stated constraints without being asked again, and let outcomes from past changes inform new recommendations instead of starting from scratch each time.`;
 
   const memoryContext = formatCoachMemoriesForPrompt(coachMemories);
@@ -283,7 +286,7 @@ You have long-term memory of this user from past sessions (below, if any exists)
   const lastUserMessage = messages[messages.length - 1];
   // Called only with complete replies, so a failed one leaves no trace.
   const saveReply = async (reply: string) => {
-    if (lastUserMessage?.role === 'user') await saveCoachExchange(userId, lastUserMessage.content, reply);
+    if (lastUserMessage?.role === 'user') await saveCoachExchange(userId, lastUserMessage.content, stripToolNarration(reply));
   };
   const keywordMightHaveInstructions = lastUserMessage?.role === 'user' &&
     /\b(intense|intensity|harder|heavier|lighter|easier|reduce|increase|lower|higher|less|more|change|adjust|modify|swap|replace|drop|add|switch|cut|maintain|focus|avoid|skip|plan|schedule|regenerate|generate|calorie|calories|macro|macros|diet|target|targets|bulk|deficit|surplus|protein|carbs|nutrition|workout|week|injur|hurt|pain|sore|allerg|prefer|dislike|hate|love|worked|working|isn't working|wasn't working|stall|plateau|energy|sleep|goal|marathon|race|train for|ai coach)\b/i.test(lastUserMessage.content);
@@ -452,12 +455,19 @@ You have long-term memory of this user from past sessions (below, if any exists)
           // Errors here happen after POST has returned, so its catch can't see them.
           try {
             let reply = '';
+            // Safety net behind the system prompt: "[Calling ...]" tool
+            // narration never reaches the user or the stored thread.
+            const narration = new NarrationFilter();
             for await (const chunk of followUp) {
               if (chunk.type === 'content_block_delta' && chunk.delta.type === 'text_delta') {
-                reply += chunk.delta.text;
-                push(controller, encoder.encode(chunk.delta.text));
+                const clean = narration.push(chunk.delta.text);
+                reply += clean;
+                if (clean) push(controller, encoder.encode(clean));
               }
             }
+            const tail = narration.flush();
+            reply += tail;
+            if (tail) push(controller, encoder.encode(tail));
             await saveReply(reply);
           } catch (err) {
             console.error('[api/chat] Follow-up stream failed:', err);
@@ -473,10 +483,10 @@ You have long-term memory of this user from past sessions (below, if any exists)
     }
 
     // No tool was called; stream the text response that was already generated
-    const textContent = toolResponse.content
+    const textContent = stripToolNarration(toolResponse.content
       .filter((b) => b.type === 'text')
       .map((b) => (b as Anthropic.TextBlock).text)
-      .join('');
+      .join(''));
     await saveReply(textContent);
 
     return new Response(textContent, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
@@ -496,12 +506,17 @@ You have long-term memory of this user from past sessions (below, if any exists)
       // Errors here happen after POST has returned, so its catch can't see them.
       try {
         let reply = '';
+        const narration = new NarrationFilter();
         for await (const chunk of stream) {
           if (chunk.type === 'content_block_delta' && chunk.delta.type === 'text_delta') {
-            reply += chunk.delta.text;
-            push(controller, encoder.encode(chunk.delta.text));
+            const clean = narration.push(chunk.delta.text);
+            reply += clean;
+            if (clean) push(controller, encoder.encode(clean));
           }
         }
+        const tail = narration.flush();
+        reply += tail;
+        if (tail) push(controller, encoder.encode(tail));
         await saveReply(reply);
       } catch (err) {
         console.error('[api/chat] Stream failed:', err);

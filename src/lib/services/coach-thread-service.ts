@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { storableExchange, threadWindow, type ChatTurn } from '@/lib/algorithms/coach-thread';
+import { stripToolNarration } from '@/lib/algorithms/coach-narration';
 
 /** The user's current conversation, oldest first. Deletes what has aged out. */
 export async function getCoachThread(userId: string): Promise<ChatTurn[]> {
@@ -19,7 +20,12 @@ export async function getCoachThread(userId: string): Promise<ChatTurn[]> {
     }
   }
 
-  return kept.map((m) => ({ role: m.role as ChatTurn['role'], content: m.content }));
+  // Replies stored before the narration strip existed still carry their
+  // "[Calling ...]" blocks; clean them on the way out.
+  return kept.map((m) => ({
+    role: m.role as ChatTurn['role'],
+    content: m.role === 'assistant' ? stripToolNarration(m.content) : m.content,
+  }));
 }
 
 /**

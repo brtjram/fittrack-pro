@@ -76,9 +76,11 @@ const prismaModule = {
 // route doesn't import them.
 const optional = (file, imports) => loadApp(file, imports).catch(() => ({}));
 export const thread = await optional('src/lib/algorithms/coach-thread.ts');
+export const narration = await optional('src/lib/algorithms/coach-narration.ts');
 const threadService = await optional('src/lib/services/coach-thread-service.ts', {
   '@/lib/prisma': prismaModule,
   '@/lib/algorithms/coach-thread': thread,
+  '@/lib/algorithms/coach-narration': narration,
 });
 
 class NextResponse extends Response {}
@@ -90,6 +92,7 @@ export const route = await loadApp('src/app/api/chat/route.ts', {
   '@/lib/api-auth': { getAuthUserId: async () => auth.userId ?? new NextResponse('{}', { status: 401 }) },
   '@/lib/prisma': prismaModule,
   '@/lib/algorithms/coach-thread': thread,
+  '@/lib/algorithms/coach-narration': narration,
   '@/lib/services/coach-thread-service': threadService,
   '@/lib/services/coach-memory-service': {
     getRecentCoachMemories: async () => [],
