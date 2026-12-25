@@ -152,6 +152,26 @@ export function planCardio<T extends ExistingSession>({ today, weeks = 1, reques
   return { create, replace, unchanged, skipped };
 }
 
+/**
+ * Checked again at the moment of deleting: `current` is the sessions about to be
+ * replaced as they are now, `rows` the new ones. A session started since the
+ * plan was made survives, and its replacement is dropped by the same rules as
+ * above: a started lift takes its date, started cardio only blocks cardio with
+ * the same name.
+ */
+export function recheckReplacement<T extends ExistingSession, R extends SessionRef & { splitDay: string }>(
+  current: T[],
+  rows: R[],
+): { deleteIds: string[]; survivors: T[]; create: R[] } {
+  const survivors = current.filter(hasProgress);
+  return {
+    deleteIds: current.filter((s) => !hasProgress(s)).map((s) => s.id),
+    survivors,
+    create: rows.filter((row) => !survivors.some((s) =>
+      day(s) === day(row) && isCardio(s) === isCardio(row) && (!isCardio(s) || sameName(s.name, row.name)))),
+  };
+}
+
 export interface ScheduleOutcome {
   created: SessionRef[];
   replaced: SessionRef[];

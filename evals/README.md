@@ -18,7 +18,9 @@ tested shows up as a failure, not a skip.
 | `adaptive-plan` | Calorie suggestions: real dates, cooldown, floor, Apply, planned pace kept | Runs the real `adaptive-plan.ts`; static check of the screens that use it |
 | `coach-messages` | Coach failed after 2–3 messages (`plan` sent to Anthropic) | Runs the real chat route with fakes, inspects what it forwards |
 | `coach-stream-errors` | Coach showed HTTP 500 when a stream failed | Runs the real chat route with a fake stream that fails |
-| `coach-schedule` | Coach said a plan was scheduled when nothing changed: replaces upcoming, keeps completed and past, next week, cardio, honest result | Runs the real scheduling, generator and coach action code with a fake database; static check of the chat card |
+| `coach-schedule` | Coach said a plan was scheduled when nothing changed: replaces upcoming, keeps completed and past, next week, cardio, honest result; a workout started while the plan is being made survives | Runs the real scheduling, generator and coach action code with a fake database; static check of the chat card |
+| `coach-chat-ui` | Coach replies showed raw markdown: headings, lists, tables, bold, code, half-arrived text, plain text unchanged | Runs the real `markdown.ts`; static check of the chat screen |
+| `coach-chat-memory` | Coach chat started empty every time: 7-day and 50-message window, idle reset, 20 messages to the model, only complete replies saved, clear, failures | Runs the real chat route, `coach-thread-service.ts` and `coach-thread.ts` with a fake database and Anthropic; static check of the chat screen and migration |
 | `calorie-deficit` | Deficit graph: unlogged, partial, surplus and estimated-burn days, goal progress | Runs the real `energy-balance.ts`; static check of the two screens |
 | `habit-detail` | Habit detail pages: average, best, streak, trend; empty, sparse and part-synced days | Runs the real `habit-stats.ts` and StackRouter; static check of the screens |
 | `health-sync` | Watch sleep split at midnight; "Re-sync last 60 days" | Runs the real `healthkit.ts` with a fake HealthKit, and `habit-stats.ts`; static check of the screen |

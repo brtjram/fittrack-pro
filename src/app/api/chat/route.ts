@@ -13,6 +13,8 @@ import {
   rememberInsightAction,
 } from '@/lib/services/coach-actions-service';
 import { getChallengePhase } from '@/lib/algorithms/challenge-phases';
+import { modelContext, type ChatTurn } from '@/lib/algorithms/coach-thread';
+import { clearCoachThread, getCoachThread, saveCoachExchange } from '@/lib/services/coach-thread-service';
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
@@ -152,6 +154,23 @@ const rememberInsightTool: Anthropic.Tool = {
   },
 };
 
+// The recent conversation, for the app to restore when the chat opens.
+export async function GET() {
+  const userId = await getAuthUserId();
+  if (userId instanceof NextResponse) return userId;
+
+  return NextResponse.json({ messages: await getCoachThread(userId) });
+}
+
+// "New conversation". Long-term coaching memory is kept.
+export async function DELETE() {
+  const userId = await getAuthUserId();
+  if (userId instanceof NextResponse) return userId;
+
+  await clearCoachThread(userId);
+  return NextResponse.json({ success: true });
+}
+
 export async function POST(request: NextRequest) {
   const userId = await getAuthUserId();
   if (userId instanceof NextResponse) return userId;
@@ -173,14 +192,19 @@ export async function POST(request: NextRequest) {
   }
 }
 
+// enqueue throws once the client has disconnected (e.g. the phone was locked).
+// Ignored, so the reply still finishes and is there when they reopen the chat.
+function push(controller: ReadableStreamDefaultController<Uint8Array>, bytes: Uint8Array) {
+  try {
+    controller.enqueue(bytes);
+  } catch {
+    // client gone
+  }
+}
+
 async function handleChat(request: NextRequest, userId: string) {
-  const { messages: rawMessages } = await request.json() as { messages: { role: 'user' | 'assistant'; content: string }[] };
-  // Clients post their whole UI message objects back (e.g. the mobile app's
-  // `plan` card data). Anthropic rejects unknown fields and empty content, so
-  // forward only role/content.
-  const messages = rawMessages
-    .filter((m) => typeof m.content === 'string' && m.content.trim() !== '')
-    .map(({ role, content }) => ({ role, content }));
+  const { messages: rawMessages } = await request.json() as { messages: ChatTurn[] };
+  const messages = modelContext(rawMessages);
 
   const [profile, challenge, coachMemories] = await Promise.all([
     prisma.fitnessProfile.findUnique({ where: { userId } }),
@@ -257,6 +281,10 @@ You have long-term memory of this user from past sessions (below, if any exists)
 
   // First pass: check if this message likely asks for a persisted change
   const lastUserMessage = messages[messages.length - 1];
+  // Called only with complete replies, so a failed one leaves no trace.
+  const saveReply = async (reply: string) => {
+    if (lastUserMessage?.role === 'user') await saveCoachExchange(userId, lastUserMessage.content, reply);
+  };
   const keywordMightHaveInstructions = lastUserMessage?.role === 'user' &&
     /\b(intense|intensity|harder|heavier|lighter|easier|reduce|increase|lower|higher|less|more|change|adjust|modify|swap|replace|drop|add|switch|cut|maintain|focus|avoid|skip|plan|schedule|regenerate|generate|calorie|calories|macro|macros|diet|target|targets|bulk|deficit|surplus|protein|carbs|nutrition|workout|week|injur|hurt|pain|sore|allerg|prefer|dislike|hate|love|worked|working|isn't working|wasn't working|stall|plateau|energy|sleep|goal|marathon|race|train for|ai coach)\b/i.test(lastUserMessage.content);
 
@@ -423,17 +451,20 @@ You have long-term memory of this user from past sessions (below, if any exists)
         async start(controller) {
           // Errors here happen after POST has returned, so its catch can't see them.
           try {
+            let reply = '';
             for await (const chunk of followUp) {
               if (chunk.type === 'content_block_delta' && chunk.delta.type === 'text_delta') {
-                controller.enqueue(encoder.encode(chunk.delta.text));
+                reply += chunk.delta.text;
+                push(controller, encoder.encode(chunk.delta.text));
               }
             }
+            await saveReply(reply);
           } catch (err) {
             console.error('[api/chat] Follow-up stream failed:', err);
-            controller.enqueue(encoder.encode('\n\nSorry, I hit a snag finishing that reply.'));
+            push(controller, encoder.encode('\n\nSorry, I hit a snag finishing that reply.'));
           }
           if (planSummary) {
-            controller.enqueue(encoder.encode(`\n<<<PLAN>>>${JSON.stringify(planSummary)}`));
+            push(controller,encoder.encode(`\n<<<PLAN>>>${JSON.stringify(planSummary)}`));
           }
           controller.close();
         },
@@ -446,6 +477,7 @@ You have long-term memory of this user from past sessions (below, if any exists)
       .filter((b) => b.type === 'text')
       .map((b) => (b as Anthropic.TextBlock).text)
       .join('');
+    await saveReply(textContent);
 
     return new Response(textContent, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
   }
@@ -463,14 +495,17 @@ You have long-term memory of this user from past sessions (below, if any exists)
     async start(controller) {
       // Errors here happen after POST has returned, so its catch can't see them.
       try {
+        let reply = '';
         for await (const chunk of stream) {
           if (chunk.type === 'content_block_delta' && chunk.delta.type === 'text_delta') {
-            controller.enqueue(encoder.encode(chunk.delta.text));
+            reply += chunk.delta.text;
+            push(controller, encoder.encode(chunk.delta.text));
           }
         }
+        await saveReply(reply);
       } catch (err) {
         console.error('[api/chat] Stream failed:', err);
-        controller.enqueue(encoder.encode('\n\nSorry, I hit a snag processing that. Mind trying again?'));
+        push(controller,encoder.encode('\n\nSorry, I hit a snag processing that. Mind trying again?'));
       }
       controller.close();
     },
