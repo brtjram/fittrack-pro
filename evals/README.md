@@ -25,6 +25,8 @@ tested shows up as a failure, not a skip.
 | `food-health` | Logged food written to Apple Health: mapping, edit, delete, backfill, denied permission | Runs the real `health-food.ts` and `food-log.ts` with a fake native module; static check of the screens. The Swift module isn't run |
 | `avatar` | Profile picture: initials, square crop, upload, change, remove, failures | Runs the real `api.ts` against the real avatar routes with a fake database and blob store; static check of the screens |
 | `mcp-read-only` | Read-only MCP server: auth, protocol, argument checks, no private fields, every summary's numbers | Runs the real routes, auth, proxy, tools and `api.ts` with a fake database; static check of the app wiring and migration |
+| `reschedule` | Move a planned workout: empty day, swap, stack, refusals, retries, auth | Runs the real `reschedule.ts`, and the real `api.ts` against the real workouts route with a fake database; static check of the Train tab |
+| `overload-readout` | "Am I progressively overloading?": classification, next step, which sessions count, sleep and protein note | Runs the real `overload-readout.ts`; static check of the two screens |
 | `apple-health-scroll` | Apple Health history didn't scroll | Static check of the screen source |
 
 ## Which branch has which fix

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, Switch, Alert, ActivityIndicator, Platform, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ChevronLeft, Heart, RefreshCw, CircleCheckBig, Footprints, Flame, Activity, Scale, Dumbbell, Utensils, Lock, TriangleAlert, Percent, Moon, History } from 'lucide-react-native';
+import { ChevronLeft, Heart, RefreshCw, CircleCheckBig, Footprints, Flame, Activity, Scale, Utensils, Lock, TriangleAlert, Percent, Moon, History } from 'lucide-react-native';
 import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
 import { SectionLabel, ListGroup, ListRow } from '../components/ui';
@@ -180,8 +180,6 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
     }
   };
 
-  const notBuilt = () => Alert.alert('Writing to Health', 'Not available yet — coming in a future update.');
-
   if (loading) {
     return (
       <View style={[styles.centered, { backgroundColor: colors.canvas }]}>
@@ -321,9 +319,8 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
 
             <View style={styles.sectionHeaderRow}><SectionLabel colors={colors}>Writing back to Health</SectionLabel></View>
             <ListGroup colors={colors}>
-              <ListRow colors={colors} chevron={false}
-                icon={<Dumbbell size={17} color={colors.mutedStrong} />} title="Workouts" subtitle="Strength sessions appear in your rings"
-                right={<Switch value={false} onValueChange={notBuilt} trackColor={{ false: colors.surfaceInset, true: colors.progress }} thumbColor={colors.mutedForeground} />} />
+              {/* No workouts row: a watch (Garmin etc.) already writes those, so
+                  sending ours too would count the calories twice. */}
               <ListRow colors={colors} chevron={false} isLast
                 icon={<Utensils size={17} color={colors.mutedStrong} />} title="Nutrition" subtitle="Calories and macros you log here"
                 right={<Switch value={foodWrite} onValueChange={handleFoodWriteToggle} disabled={backfilling} trackColor={{ false: colors.surfaceInset, true: 'rgba(201,232,74,0.4)' }} thumbColor={foodWrite ? colors.progress : colors.mutedForeground} />} />

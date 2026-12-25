@@ -251,6 +251,12 @@ describe(`food health: log, edit, delete [${TARGET}]`, () => {
 });
 
 describe(`food health: app wiring (static) [${TARGET}]`, () => {
+  it('Apple Health offers food write-back but no workout sync', () => {
+    const screen = readSource('fittrack-mobile/src/screens/AppleHealthScreen.tsx');
+    assert.match(screen, /title="Nutrition"[\s\S]*?onValueChange=\{handleFoodWriteToggle\}/);
+    assert.doesNotMatch(screen, /title="Workouts"|notBuilt/);
+  });
+
   const mobile = (file) => readSource(`fittrack-mobile/${file}`);
 
   it('every screen that changes the food log goes through food-log.ts', () => {

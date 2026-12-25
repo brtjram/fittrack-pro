@@ -6,11 +6,11 @@ interface ProgressionResult {
   isPR: boolean;
 }
 
-const COMPOUND_INCREMENT = 5; // lbs
-const ISOLATION_INCREMENT = 2.5; // lbs
+export const COMPOUND_INCREMENT = 5; // lbs
+export const ISOLATION_INCREMENT = 2.5; // lbs
 const DELOAD_WEIGHT_REDUCTION = 0.2; // 20%
 const DELOAD_VOLUME_REDUCTION = 0.4; // 40%
-const FAILURE_WEIGHT_REDUCTION = 0.1; // 10%
+export const FAILURE_WEIGHT_REDUCTION = 0.1; // 10%
 const CONSECUTIVE_SUCCESS_THRESHOLD = 2;
 const CONSECUTIVE_FAILURE_THRESHOLD = 2;
 const DELOAD_EVERY_N_WEEKS = 4;

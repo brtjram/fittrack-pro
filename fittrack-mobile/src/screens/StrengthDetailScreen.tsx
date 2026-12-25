@@ -5,8 +5,10 @@ import { ChevronLeft, TrendingUp } from 'lucide-react-native';
 import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
 import { SectionLabel, Sparkline } from '../components/ui';
+import { OverloadBadge } from '../components/OverloadCard';
 import * as api from '../services/api';
-import type { WorkoutSession, WorkoutSet } from '@fittrack/core';
+import { overloadReadouts, toDateString } from '@fittrack/core';
+import type { OverloadReadout, WorkoutSession, WorkoutSet } from '@fittrack/core';
 
 function estimatedOneRM(weight: number, reps: number): number {
   return weight * (1 + reps / 30);
@@ -24,6 +26,7 @@ export function StrengthDetailScreen({ route, navigation }: { route: any; naviga
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const [rows, setRows] = useState<SessionRow[]>([]);
+  const [readout, setReadout] = useState<OverloadReadout | null>(null);
   const [loading, setLoading] = useState(true);
   const [maxWeightSingle, setMaxWeightSingle] = useState(0);
   const [bestVolumeSet, setBestVolumeSet] = useState<{ weight: number; reps: number } | null>(null);
@@ -63,6 +66,7 @@ export function StrengthDetailScreen({ route, navigation }: { route: any; naviga
       }
 
       setRows(built);
+      setReadout(overloadReadouts(workouts, toDateString()).find((r) => r.exerciseId === exerciseId) ?? null);
       setMaxWeightSingle(maxW);
       setBestVolumeSet(bestSet ? { weight: bestSet.weight, reps: bestSet.reps } : null);
       setBestSessionVolume(Math.round(bestVol));
@@ -82,24 +86,6 @@ export function StrengthDetailScreen({ route, navigation }: { route: any; naviga
   const oldestOneRM = rows[rows.length - 1]?.oneRM ?? currentOneRM;
   const delta = currentOneRM - oldestOneRM;
   const chartValues = [...rows].reverse().map((r) => r.oneRM);
-
-  const recent = rows.slice(0, 3);
-  const sameWeight = recent.length >= 3 && recent.every((r) => (r.topSet.actualWeight ?? r.topSet.targetWeight) === (recent[0].topSet.actualWeight ?? recent[0].topSet.targetWeight));
-  const allHitTarget = recent.every((r) => (r.topSet.actualReps ?? r.topSet.targetReps) >= r.topSet.targetReps);
-  const recentWeight = recent[0] ? (recent[0].topSet.actualWeight ?? recent[0].topSet.targetWeight) : 0;
-  const recentReps = recent[0] ? (recent[0].topSet.actualReps ?? recent[0].topSet.targetReps) : 0;
-
-  let recommendation = 'Log a few more sessions to get a next-session recommendation.';
-  let nextSession = '—';
-  if (recent.length >= 3) {
-    if (sameWeight && allHitTarget) {
-      recommendation = `Three sessions at ${recentWeight} × ${recentReps} — you're ready for more.`;
-      nextSession = `${recentWeight + 5} lb × ${Math.max(4, recentReps - 2)}, then a back-off set`;
-    } else {
-      recommendation = `Recent sets at ${recentWeight} lb — keep building consistency before adding weight.`;
-      nextSession = `${recentWeight} lb × ${recentReps}, match or beat last time`;
-    }
-  }
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.canvas }}>
@@ -134,10 +120,13 @@ export function StrengthDetailScreen({ route, navigation }: { route: any; naviga
         )}
 
         <View style={[styles.card, { backgroundColor: colors.surface, marginHorizontal: 16, marginTop: 16 }]}>
-          <Text style={{ fontFamily: Fonts.serif, fontSize: 17, lineHeight: 23, color: colors.ink }}>{recommendation}</Text>
+          {readout && <View style={{ alignSelf: 'flex-start', marginBottom: 10 }}><OverloadBadge status={readout.status} colors={colors} /></View>}
+          <Text style={{ fontFamily: Fonts.serif, fontSize: 17, lineHeight: 23, color: colors.ink }}>
+            {readout?.reason ?? 'No completed sets in the last 12 weeks.'}
+          </Text>
           <View style={{ borderTopWidth: 1, borderTopColor: colors.hairline, marginTop: 15, paddingTop: 15 }}>
             <SectionLabel colors={colors} style={{ fontSize: 10.5 }}>Next session</SectionLabel>
-            <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 16, color: colors.signal, marginTop: 5 }}>{nextSession}</Text>
+            <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 16, color: colors.signal, lineHeight: 22, marginTop: 5 }}>{readout?.nextStep ?? 'Log a session to get a next step.'}</Text>
           </View>
         </View>
 
