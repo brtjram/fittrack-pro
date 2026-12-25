@@ -1,7 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { generateNextWorkout, type CoachingNotes } from '@/lib/algorithms/workout-generator';
 import {
-  addDays, hasProgress, isCardio, planCardio, planLiftingDays, scheduleWindow,
+  addDays, hasProgress, isCardio, planCardio, planLiftingDays, recheckReplacement, scheduleWindow,
   type CardioSessionInput, type ScheduleOptions, type SessionRef,
 } from '@/lib/algorithms/schedule-plan';
 import { getWorkoutPlan } from '@/lib/data/workout-templates';
@@ -51,16 +51,32 @@ const sessionsBetween = (userId: string, start: string, end: string) =>
     orderBy: { date: 'asc' },
   });
 
-// All or nothing, so a failure can't leave the old plan deleted with no new one.
-async function saveSchedule(userId: string, replaceIds: string[], rows: Prisma.WorkoutSessionUncheckedCreateInput[]) {
-  const creates = rows.map((data) => prisma.workoutSession.create({ data }));
-  if (replaceIds.length === 0) return creates.length > 0 ? prisma.$transaction(creates) : [];
-  const [, ...created] = await prisma.$transaction([
-    // completed: false again, in case one was finished since it was read.
-    prisma.workoutSession.deleteMany({ where: { userId, id: { in: replaceIds }, completed: false } }),
-    ...creates,
-  ]);
-  return created;
+type SessionRow = Awaited<ReturnType<typeof sessionsBetween>>[number];
+
+/**
+ * All or nothing, so a failure can't leave the old plan deleted with no new one.
+ * Sessions started since they were read are not deleted; they come back as
+ * `survivors`, and the rows that would have doubled up on them aren't created.
+ */
+async function saveSchedule(
+  userId: string,
+  replaceIds: string[],
+  rows: Prisma.WorkoutSessionUncheckedCreateInput[],
+): Promise<{ created: SessionRow[]; survivors: SessionRow[] }> {
+  if (replaceIds.length === 0) {
+    const creates = rows.map((data) => prisma.workoutSession.create({ data }));
+    return { created: creates.length > 0 ? await prisma.$transaction(creates) : [], survivors: [] };
+  }
+  return prisma.$transaction(async (tx) => {
+    // SQLite transactions are serializable: a set saved between this read and
+    // the delete fails the transaction instead of being lost.
+    const current = await tx.workoutSession.findMany({ where: { userId, id: { in: replaceIds } } });
+    const { deleteIds, survivors, create } = recheckReplacement(current, rows);
+    await tx.workoutSession.deleteMany({ where: { userId, id: { in: deleteIds }, completed: false } });
+    const created: SessionRow[] = [];
+    for (const data of create) created.push(await tx.workoutSession.create({ data }));
+    return { created, survivors };
+  }, { timeout: 15_000 }); // One round trip per row; the default is 5 seconds.
 }
 
 /**
@@ -68,6 +84,8 @@ async function saveSchedule(userId: string, replaceIds: string[], rows: Prisma.W
  * reports exactly what changed. By default it only fills the current week's
  * empty training days. With replaceIncomplete, sessions from today on that
  * haven't been started are replaced; completed, started and past ones never are.
+ * One started while the plan was being made is kept too. The days after it still
+ * follow the split day planned for that date, not the one it holds.
  */
 export async function scheduleWorkouts(
   userId: string,
@@ -144,9 +162,15 @@ export async function scheduleWorkouts(
     isDeload: s.isDeload,
   }));
 
-  const created = await saveSchedule(userId, replaced.map((s) => s.id), createdRows);
+  const { created, survivors } = await saveSchedule(userId, replaced.map((s) => s.id), createdRows);
+  const survivorIds = new Set(survivors.map((s) => s.id));
 
-  return { created, replaced, unchanged, kept };
+  return {
+    created,
+    replaced: replaced.filter((s) => !survivorIds.has(s.id)),
+    unchanged,
+    kept: [...kept, ...survivors],
+  };
 }
 
 /**
@@ -180,7 +204,7 @@ export async function scheduleCardioSessions(
   const existing = requests.length > 0 ? await sessionsBetween(userId, start, end) : [];
   const { create, replace, skipped } = planCardio({ today, weeks, requests, existing, onlyFreeDays });
 
-  await saveSchedule(userId, replace.map((s) => s.id), create.map(({ date, input }) => ({
+  const saved = await saveSchedule(userId, replace.map((s) => s.id), create.map(({ date, input }) => ({
     userId,
     sessionId: generateId(),
     date,
@@ -194,6 +218,7 @@ export async function scheduleCardioSessions(
     notes: input.notes,
   })));
 
-  const created: SessionRef[] = create.map(({ date, input }) => ({ date, name: input.name }));
-  return { created, replaced: replace, skipped };
+  const created: SessionRef[] = saved.created.map(({ date, name }) => ({ date, name }));
+  const survivorIds = new Set(saved.survivors.map((s) => s.id));
+  return { created, replaced: replace.filter((s) => !survivorIds.has(s.id)), survivors: saved.survivors, skipped };
 }

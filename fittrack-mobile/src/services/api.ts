@@ -380,6 +380,20 @@ export async function getAvatarImageSource(version: string): Promise<{ uri: stri
   };
 }
 
+// ==================== Coach chat ====================
+
+// The server saves each exchange as it answers, so there is nothing to save here.
+export async function getCoachThread(): Promise<{ role: 'user' | 'assistant'; content: string }[]> {
+  const res = await apiFetch('/api/chat');
+  await throwIfNotOk(res, 'Could not load your conversation');
+  return (await res.json()).messages;
+}
+
+export async function clearCoachThread(): Promise<void> {
+  const res = await apiFetch('/api/chat', { method: 'DELETE' });
+  await throwIfNotOk(res, 'Could not clear your conversation');
+}
+
 // ==================== AI access (read-only MCP) ====================
 
 export const MCP_SERVER_URL = `${API_BASE}/api/mcp/readonly`;

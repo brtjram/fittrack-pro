@@ -120,11 +120,14 @@ export async function scheduleWorkoutPlanAction(
   });
 
   const replacedCardio = new Set(cardio.replaced.map((s) => s.id));
+  // Cardio started since the lifting pass read it, so it is reported as started.
+  const startedCardio = new Map(cardio.survivors.map((s) => [s.id, s]));
   const outcome = {
     created: [...lifting.created, ...cardio.created],
     replaced: [...lifting.replaced, ...cardio.replaced],
     kept: [...lifting.kept, ...lifting.unchanged]
       .filter((s) => !replacedCardio.has(s.id))
+      .map((s) => startedCardio.get(s.id) ?? s)
       .map((s) => ({ date: s.date, name: s.name, completed: s.completed, started: hasProgress(s) })),
     skipped: cardio.skipped,
   };

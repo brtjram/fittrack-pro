@@ -9,7 +9,7 @@ process.env.TZ = 'UTC'; // Like the server.
 mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-17T03:00:00Z') });
 
 // ---- The real services on a fake database ----
-let rows, memories, token, nextId, transactions;
+let rows, memories, token, nextId, transactions, beforeSave, failCreate;
 const matches = (row, where) => Object.entries(where).every(([key, want]) => {
   if (want === null || typeof want !== 'object') return row[key] === want;
   return Object.entries(want).every(([op, v]) => {
@@ -25,10 +25,17 @@ const prisma = {
       const dir = orderBy?.date === 'desc' ? -1 : 1;
       return rows.filter((r) => matches(r, where)).sort((a, b) => dir * a.date.localeCompare(b.date)).slice(0, take).map((r) => ({ ...r }));
     },
-    create: async ({ data }) => { const row = { id: `new${nextId++}`, cardioLog: null, rating: null, ...data }; rows.push(row); return { ...row }; },
+    create: async ({ data }) => { if (failCreate) throw new Error('disk full'); const row = { id: `new${nextId++}`, cardioLog: null, rating: null, ...data }; rows.push(row); return { ...row }; },
     deleteMany: async ({ where }) => { rows = rows.filter((r) => !matches(r, where)); },
   },
-  $transaction: async (ops) => { transactions++; return Promise.all(ops); },
+  // Takes a list or a function, like Prisma. A function's writes are undone on an error.
+  $transaction: async (work) => {
+    transactions++;
+    if (typeof work !== 'function') return Promise.all(work);
+    beforeSave?.(); // What the user did on their phone since the plan was read.
+    const snapshot = rows.map((r) => ({ ...r }));
+    try { return await work(prisma); } catch (err) { rows = snapshot; throw err; }
+  },
   fitnessProfile: { updateMany: async () => {} },
   mcpReadToken: { findUnique: async () => { if (token instanceof Error) throw token; return token; } },
 };
@@ -75,7 +82,7 @@ const ids = () => rows.map((r) => r.id);
 const added = () => rows.filter((r) => r.id.startsWith('new')).sort((a, b) => a.date.localeCompare(b.date));
 const act = (input = {}, who = profile) => coach.scheduleWorkoutPlanAction('u', who, input);
 
-beforeEach(() => { rows = []; memories = []; token = { timezone: 'America/Los_Angeles' }; nextId = 1; transactions = 0; });
+beforeEach(() => { rows = []; memories = []; token = { timezone: 'America/Los_Angeles' }; nextId = 1; transactions = 0; beforeSave = null; failCreate = false; });
 
 describe(`coach schedule: dates [${TARGET}]`, () => {
   const plan = (today, over = {}) => schedule.planLiftingDays({ today, weeks: 2, offsets: [1, 2, 4, 5], existing: [], replaceIncomplete: true, ...over });
@@ -161,6 +168,56 @@ describe(`coach schedule: replacing a plan [${TARGET}]`, () => {
   });
 });
 
+describe(`coach schedule: started while the new plan is being made [${TARGET}]`, () => {
+  const patch = (id, over) => { beforeSave = () => { Object.assign(rows.find((r) => r.id === id) ?? {}, over); }; };
+  const loggedSet = JSON.stringify([{ exerciseId: 'bench-press', sets: [{ setNumber: 1, targetReps: 8, targetWeight: 100, actualReps: 8, actualWeight: 105 }] }]);
+  const on = (date) => rows.filter((r) => r.date === date).map((r) => r.id);
+
+  it('a workout with a set logged survives with its data, and its day is not doubled', async () => {
+    rows = [session('thu', '2026-12-17'), session('fri', '2026-12-18')];
+    patch('thu', { exercises: loggedSet });
+    const { resultText } = await act();
+    assert.equal(rows.find((r) => r.id === 'thu')?.exercises, loggedSet);
+    assert.deepEqual(on('2026-12-17'), ['thu']);
+    assert.ok(!ids().includes('fri')); // Unstarted: still replaced.
+    assert.deepEqual(added().map((r) => r.date), ['2026-12-18', '2026-12-21', '2026-12-22', '2026-12-24', '2026-12-25']);
+    assert.match(resultText, /Kept, already started \(1\):\n- Thu 2026-12-17: Old thu/);
+    assert.match(resultText, /replaced by the new plan \(1\):\n- Fri 2026-12-18: Old fri/);
+    assert.match(resultText, /Newly scheduled \(5\)/);
+  });
+  it('so does one that was finished', async () => {
+    rows = [session('thu', '2026-12-17')];
+    patch('thu', { completed: true });
+    const { resultText } = await act();
+    assert.deepEqual(on('2026-12-17'), ['thu']);
+    assert.match(resultText, /Kept, already completed \(1\):\n- Thu 2026-12-17/);
+  });
+  it('and cardio with a log, which the lift that day still sits beside', async () => {
+    rows = [cardioRow('run', '2026-12-18')]; // No lift to replace, so only the cardio save rechecks.
+    patch('run', { cardioLog: '{"distance":3}' });
+    const { resultText } = await act({ cardioSessions: [{ dayOffset: 5, name: 'Run', durationMinutes: 30 }] });
+    assert.deepEqual(rows.filter((r) => r.splitDay === 'cardio').map((r) => [r.id, r.cardioLog]), [['run', '{"distance":3}']]);
+    assert.equal(on('2026-12-18').length, 2);
+    assert.match(resultText, /Kept, already started \(1\):\n- Fri 2026-12-18: Run/);
+    assert.doesNotMatch(resultText, /Removed and replaced/);
+  });
+  it('follows the planning rules for what a started session blocks', () => {
+    const lift = { date: '2026-12-18', name: 'Upper A', splitDay: 'upper-a' };
+    const run = { date: '2026-12-18', name: ' run', splitDay: 'cardio' };
+    const bike = { ...run, name: 'Bike' };
+    const check = (current) => schedule.recheckReplacement([current], [lift, run, bike]);
+    assert.deepEqual(check(session('a', '2026-12-18T09:00', { completed: true })).create, [run, bike]);
+    assert.deepEqual(check(cardioRow('a', '2026-12-18', { completed: true })).create, [lift, bike]);
+    assert.deepEqual(check(session('a', '2026-12-18')), { deleteIds: ['a'], survivors: [], create: [lift, run, bike] });
+  });
+  it('a failure part-way leaves the old plan as it was', async () => {
+    rows = [session('thu', '2026-12-17'), session('fri', '2026-12-18')];
+    failCreate = true;
+    await assert.rejects(act(), /disk full/);
+    assert.deepEqual(ids(), ['thu', 'fri']);
+  });
+});
+
 describe(`coach schedule: nothing to change [${TARGET}]`, () => {
   it('says so, and leaves the rows and memory alone', async () => {
     await act();
@@ -225,5 +282,74 @@ describe(`coach schedule: other callers [${TARGET}]`, () => {
     assert.ok(ids().includes('fri'));
     assert.ok(rows.every((r) => r.date <= '2026-12-19'));
     assert.equal(rows.filter((r) => r.date === '2026-12-18').length, 1);
+  });
+});
+
+describe(`coach schedule: race, more shapes [${TARGET}]`, () => {
+  const patchAll = (patches) => {
+    beforeSave = () => {
+      for (const [id, over] of Object.entries(patches)) Object.assign(rows.find((r) => r.id === id) ?? {}, over);
+    };
+  };
+  const logged = (sets) => JSON.stringify([{ exerciseId: 'bench-press', sets }]);
+
+  it('two workouts started mid-generation both survive; the rest is still replaced', async () => {
+    rows = [session('thu', '2026-12-17'), session('fri', '2026-12-18'), session('mon', '2026-12-21')];
+    patchAll({
+      thu: { exercises: logged([{ setNumber: 1, actualWeight: 105 }]) },
+      mon: { exercises: logged([{ setNumber: 1, completed: true }]) },
+    });
+    const { resultText } = await act();
+    assert.ok(ids().includes('thu') && ids().includes('mon'));
+    assert.ok(!ids().includes('fri'));
+    // Neither survivor's day is doubled, and next week's same weekdays still get sessions.
+    for (const date of ['2026-12-17', '2026-12-21']) {
+      assert.equal(rows.filter((r) => r.date === date && r.splitDay !== 'cardio').length, 1, date);
+    }
+    assert.ok(added().some((r) => r.date === '2026-12-24'));
+    assert.match(resultText, /Kept, already started \(2\)/);
+    assert.match(resultText, /replaced by the new plan \(1\)/);
+  });
+
+  it('every form of progress gained mid-generation protects the session', async () => {
+    const forms = [
+      { exercises: logged([{ setNumber: 1, actualReps: 8 }]) },
+      { exercises: logged([{ setNumber: 1, actualWeight: 0 }]) }, // A logged 0 still counts.
+      { exercises: 'not json at all' }, // Unreadable: assume it matters.
+      { cardioLog: '{"distance":3}' },
+    ];
+    for (const over of forms) {
+      rows = [session('thu', '2026-12-17')];
+      patchAll({ thu: over });
+      await act();
+      assert.ok(ids().includes('thu'), JSON.stringify(over));
+      assert.ok(!added().some((r) => r.date === '2026-12-17'), JSON.stringify(over));
+    }
+  });
+
+  it('an empty cardio log gained mid-generation is not progress, so it is replaced', async () => {
+    rows = [cardioRow('run', '2026-12-18')];
+    patchAll({ run: { cardioLog: '{}' } });
+    const { resultText } = await act({ cardioSessions: [{ dayOffset: 5, name: 'Run', durationMinutes: 30 }] });
+    assert.ok(!ids().includes('run'));
+    assert.match(resultText, /replaced by the new plan \(1\):\n- Fri 2026-12-18: Run/);
+  });
+
+  it('a started workout on a rest day survives without blocking its neighbours', async () => {
+    rows = [session('sat', '2026-12-19')]; // Saturday: not a training day in the new split.
+    patchAll({ sat: { exercises: logged([{ setNumber: 1, completed: true }]) } });
+    const { resultText } = await act();
+    assert.ok(ids().includes('sat'));
+    assert.ok(added().some((r) => r.date === '2026-12-18') && added().some((r) => r.date === '2026-12-21'));
+    assert.match(resultText, /Kept, already started \(1\):\n- Sat 2026-12-19: Old sat/);
+  });
+
+  it('a failure part-way also preserves progress logged mid-generation', async () => {
+    rows = [session('thu', '2026-12-17'), session('fri', '2026-12-18')];
+    patchAll({ thu: { exercises: logged([{ setNumber: 1, actualReps: 8, actualWeight: 105 }]) } });
+    failCreate = true;
+    await assert.rejects(act(), /disk full/);
+    assert.deepEqual(ids(), ['thu', 'fri']);
+    assert.match(rows.find((r) => r.id === 'thu').exercises, /actualWeight":105/);
   });
 });

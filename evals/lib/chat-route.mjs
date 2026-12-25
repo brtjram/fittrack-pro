@@ -47,16 +47,50 @@ class FakeAnthropic {
 
 const unexpected = (name) => async () => { throw new Error(`Unexpected call to ${name}`); };
 
-const { POST } = await loadApp('src/app/api/chat/route.ts', {
-  'next/server': { NextRequest: Request, NextResponse: class NextResponse extends Response {} },
-  '@anthropic-ai/sdk': { default: FakeAnthropic },
-  '@/lib/api-auth': { getAuthUserId: async () => 'eval-user' },
-  '@/lib/prisma': {
-    prisma: {
-      fitnessProfile: { findUnique: async () => profile },
-      transformationChallenge: { findUnique: async () => null },
+// In-memory CoachChatMessage table. `threadDb.error` makes every query fail, like
+// a server deployed ahead of its migration.
+export const threadDb = { rows: [], error: null };
+const query = (run) => async (args) => {
+  if (threadDb.error) throw threadDb.error;
+  return run(args);
+};
+let nextId = 1;
+const prismaModule = {
+  prisma: {
+    fitnessProfile: { findUnique: async () => profile },
+    transformationChallenge: { findUnique: async () => null },
+    coachChatMessage: {
+      findMany: query(({ where }) => threadDb.rows
+        .filter((r) => r.userId === where.userId).sort((a, b) => a.createdAt - b.createdAt)),
+      findFirst: query(({ where }) => threadDb.rows
+        .filter((r) => r.userId === where.userId).sort((a, b) => b.createdAt - a.createdAt)[0] ?? null),
+      createMany: query(({ data }) => { threadDb.rows.push(...data.map((r) => ({ id: `m${nextId++}`, ...r }))); }),
+      deleteMany: query(({ where }) => {
+        threadDb.rows = threadDb.rows.filter((r) => r.userId !== where.userId || (where.id && !where.id.in.includes(r.id)));
+      }),
     },
   },
+};
+
+// Refs from before the conversation was saved don't have these files, and their
+// route doesn't import them.
+const optional = (file, imports) => loadApp(file, imports).catch(() => ({}));
+export const thread = await optional('src/lib/algorithms/coach-thread.ts');
+const threadService = await optional('src/lib/services/coach-thread-service.ts', {
+  '@/lib/prisma': prismaModule,
+  '@/lib/algorithms/coach-thread': thread,
+});
+
+class NextResponse extends Response {}
+export const auth = { userId: 'eval-user' };
+
+export const route = await loadApp('src/app/api/chat/route.ts', {
+  'next/server': { NextRequest: Request, NextResponse },
+  '@anthropic-ai/sdk': { default: FakeAnthropic },
+  '@/lib/api-auth': { getAuthUserId: async () => auth.userId ?? new NextResponse('{}', { status: 401 }) },
+  '@/lib/prisma': prismaModule,
+  '@/lib/algorithms/coach-thread': thread,
+  '@/lib/services/coach-thread-service': threadService,
   '@/lib/services/coach-memory-service': {
     getRecentCoachMemories: async () => [],
     formatCoachMemoriesForPrompt: () => '',
@@ -85,10 +119,14 @@ export async function chat(messages, options = {}) {
   const originalError = console.error;
   console.error = (...args) => logged.push(args);
   try {
-    const response = await POST(new Request('http://localhost/api/chat', {
+    const response = await route.POST(new Request('http://localhost/api/chat', {
       method: 'POST',
       body: JSON.stringify({ messages }),
     }));
+    if (options.disconnect) {
+      await response.body.cancel();
+      return { requests, logged };
+    }
     let text = '';
     let readError = null;
     const decoder = new TextDecoder();

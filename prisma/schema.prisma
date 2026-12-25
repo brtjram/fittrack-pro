@@ -30,6 +30,7 @@ model User {
   notificationPrefs       NotificationPreferences?
   transformationChallenge TransformationChallenge?
   coachMemories           CoachMemory[]
+  coachChatMessages       CoachChatMessage[]
   apiTokens               ApiToken[]
   progressPhotos          ProgressPhoto[]
   avatar                  Avatar?
@@ -277,6 +278,20 @@ model CoachMemory {
   category  String   // 'insight' | 'preference' | 'constraint' | 'action' | 'outcome'
   content   String
   pinned    Boolean  @default(false) // always surfaced first (e.g. injuries, allergies)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+// The recent coach conversation, restored when the chat opens. Short-lived, unlike
+// CoachMemory: pruned to the window in src/lib/algorithms/coach-thread.ts.
+model CoachChatMessage {
+  id        String   @id @default(cuid())
+  userId    String
+  role      String   // 'user' | 'assistant'
+  content   String
   createdAt DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)

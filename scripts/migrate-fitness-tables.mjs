@@ -202,6 +202,18 @@ const statements = [
   )`,
 
   `CREATE UNIQUE INDEX IF NOT EXISTS "McpReadToken_tokenHash_key" ON "McpReadToken"("tokenHash")`,
+
+  // Added for restoring the recent coach conversation.
+  `CREATE TABLE IF NOT EXISTS "CoachChatMessage" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "userId" TEXT NOT NULL,
+    "role" TEXT NOT NULL,
+    "content" TEXT NOT NULL,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "CoachChatMessage_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+  )`,
+
+  `CREATE INDEX IF NOT EXISTS "CoachChatMessage_userId_createdAt_idx" ON "CoachChatMessage"("userId", "createdAt")`,
 ];
 
 async function migrate() {

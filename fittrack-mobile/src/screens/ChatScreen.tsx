@@ -1,22 +1,31 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, ScrollView,
-  Keyboard, Platform, ActivityIndicator,
+  Keyboard, Platform, Animated, ActivityIndicator, Alert,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowUp, ArrowUpRight, Sparkles, Check, ChevronDown, ChevronUp, ChevronLeft } from 'lucide-react-native';
+import {
+  ArrowUp, ArrowUpRight, Sparkles, Check, ChevronDown, ChevronUp, ChevronLeft,
+  Utensils, TrendingUp, Activity, CalendarDays, PencilLine, SquarePen,
+} from 'lucide-react-native';
 import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
+import type { ThemeColors } from '../theme/colors';
+import { Markdown } from '../components/Markdown';
+import * as api from '../services/api';
 import { getToken } from '../services/auth-storage';
 
 const API_BASE = __DEV__
   ? 'http://localhost:3000'
   : (process.env.EXPO_PUBLIC_API_URL ?? 'https://myfittrack.pro');
 
-const SUGGESTED = [
-  'What should I eat after a workout?',
-  'How do I break a strength plateau?',
-  'Is today a good day to train hard?',
+// `draft` only fills the box: planning replaces upcoming workouts, so it
+// shouldn't happen on a single tap.
+const SUGGESTED: Array<{ icon: typeof Utensils; label: string; draft?: string }> = [
+  { icon: CalendarDays, label: 'Plan my next two weeks', draft: 'Plan my workouts for this week and next. I can train on ' },
+  { icon: Utensils, label: 'What should I eat after a workout?' },
+  { icon: TrendingUp, label: 'How do I break a strength plateau?' },
+  { icon: Activity, label: 'Is today a good day to train hard?' },
 ];
 
 const QUICK_REPLIES = ['Change the split', 'Adjust the pace', 'Explain these numbers'];
@@ -62,12 +71,26 @@ export function ChatScreen({ navigation }: { navigation: any }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [restoring, setRestoring] = useState(true);
+  const [clearing, setClearing] = useState(false);
+  // Set by the first send, which wins over a conversation still being restored.
+  const started = useRef(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const scrollRef = useRef<ScrollView>(null);
+  const inputRef = useRef<TextInput>(null);
 
   useEffect(() => {
     scrollRef.current?.scrollToEnd({ animated: true });
   }, [messages, loading]);
+
+  // The composer works meanwhile, and if this fails the chat just starts empty.
+  // Restored messages are text only: their plans were applied at the time.
+  useEffect(() => {
+    api.getCoachThread()
+      .then((thread) => { if (!started.current) setMessages(thread); })
+      .catch(() => {})
+      .finally(() => setRestoring(false));
+  }, []);
 
   // Reacts to the keyboard's own reported height instead of KeyboardAvoidingView's
   // measured on-screen position — that measurement can still be stale/zero when
@@ -86,7 +109,8 @@ export function ChatScreen({ navigation }: { navigation: any }) {
 
   const send = useCallback(async (text: string) => {
     const trimmed = text.trim();
-    if (!trimmed || loading) return;
+    if (!trimmed || loading || clearing) return;
+    started.current = true;
 
     const userMsg: Message = { role: 'user', content: trimmed };
     const next = [...messages, userMsg];
@@ -133,98 +157,132 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     } finally {
       setLoading(false);
     }
-  }, [messages, loading]);
+  }, [messages, loading, clearing]);
+
+  const startNew = async () => {
+    setClearing(true);
+    try {
+      await api.clearCoachThread();
+      setMessages([]);
+    } catch (e) {
+      Alert.alert('Could not start a new conversation', e instanceof Error ? e.message : 'Please try again.');
+    } finally {
+      setClearing(false);
+    }
+  };
+  const confirmNew = () => Alert.alert('Start a new conversation?', 'This one will be deleted. Your coach still remembers the goals, preferences and injuries it has saved.', [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Start new', style: 'destructive', onPress: startNew },
+  ]);
 
   const lastMessage = messages[messages.length - 1];
   const showQuickReplies = !loading && lastMessage?.role === 'assistant' && !!lastMessage.plan;
+  const canSend = !!input.trim() && !loading && !clearing;
 
   return (
     <View
       style={{ flex: 1, backgroundColor: colors.canvas, paddingBottom: keyboardHeight }}
     >
-      <View style={{ paddingTop: insets.top + 18, paddingHorizontal: 24, paddingBottom: 18 }}>
+      <View style={{ paddingTop: insets.top + 12, paddingHorizontal: 20, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: colors.hairline }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           {/* Coach is a pushed screen (opened from Today or a profile drill-in),
               not a tab root, so unlike the old tab version it needs its own
               way back. */}
           <TouchableOpacity
             onPress={() => navigation.goBack()}
+            accessibilityRole="button"
+            accessibilityLabel="Back"
+            hitSlop={8}
             style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface }}
           >
             <ChevronLeft size={19} color={colors.ink} />
           </TouchableOpacity>
-          <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: colors.signal, alignItems: 'center', justifyContent: 'center' }}>
-            <Sparkles size={18} color={colors.signalForeground} strokeWidth={2.4} />
-          </View>
           <View style={{ flex: 1 }}>
-            <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15, color: colors.ink }}>Your coach</Text>
-            <Text style={{ fontFamily: Fonts.sans, fontSize: 11.5, color: colors.mutedForeground, marginTop: 1 }}>
-              Knows your last 6 weeks · not medical advice
+            <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 16, color: colors.ink }}>Your coach</Text>
+            <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.mutedForeground, marginTop: 1 }}>
+              Training and nutrition · not medical advice
             </Text>
           </View>
+          {messages.length > 0 && (
+            <TouchableOpacity
+              onPress={confirmNew}
+              disabled={loading || clearing}
+              accessibilityRole="button"
+              accessibilityLabel="New conversation"
+              accessibilityState={{ disabled: loading || clearing, busy: clearing }}
+              hitSlop={8}
+              style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, opacity: loading || clearing ? 0.4 : 1 }}
+            >
+              <SquarePen size={16} color={colors.ink} />
+            </TouchableOpacity>
+          )}
         </View>
       </View>
 
       <ScrollView
         ref={scrollRef}
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingHorizontal: 20 }}
+        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 20, paddingTop: 20 }}
         onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
         keyboardShouldPersistTaps="handled"
       >
-        {messages.length === 0 && (
-          <View>
-            <View style={{ backgroundColor: colors.surface, borderRadius: 18, padding: 20, marginBottom: 22 }}>
-              <Text style={{ fontFamily: Fonts.serif, fontSize: 20, lineHeight: 27, color: colors.ink }}>
-                Ask me anything about your training, nutrition, or progress.
-              </Text>
-              <Text style={{ fontFamily: Fonts.sans, fontSize: 12.5, lineHeight: 19, color: colors.mutedForeground, marginTop: 10 }}>
-                I can see your sessions, your macros and your trend — and no, this isn't medical advice.
-              </Text>
+        {messages.length === 0 && restoring && (
+          <View style={{ flex: 1, justifyContent: 'center' }}>
+            <ActivityIndicator color={colors.mutedForeground} accessibilityLabel="Loading your conversation" />
+          </View>
+        )}
+        {messages.length === 0 && !restoring && (
+          <View style={{ flex: 1, justifyContent: 'center', paddingBottom: 12 }}>
+            <View style={{ width: 56, height: 56, borderRadius: 28, backgroundColor: colors.signal, alignItems: 'center', justifyContent: 'center' }}>
+              <Sparkles size={25} color={colors.signalForeground} strokeWidth={2.2} />
             </View>
-            <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 11, letterSpacing: 1.2, color: colors.mutedForeground, textTransform: 'uppercase', marginBottom: 12 }}>
-              Try asking
+            <Text style={{ fontFamily: Fonts.serif, fontSize: 32, lineHeight: 37, color: colors.ink, marginTop: 18 }}>
+              What are we working on?
             </Text>
-            <View style={{ gap: 8 }}>
-              {SUGGESTED.map((q) => (
+            <Text style={{ fontFamily: Fonts.sans, fontSize: 14.5, lineHeight: 22, color: colors.mutedStrong, marginTop: 8, marginBottom: 24 }}>
+              Ask about training, food or recovery. I can also set your targets and put workouts on your schedule.
+            </Text>
+            <View style={{ gap: 9 }}>
+              {SUGGESTED.map(({ icon: Icon, label, draft }) => (
                 <TouchableOpacity
-                  key={q}
-                  onPress={() => send(q)}
+                  key={label}
+                  onPress={() => {
+                    if (!draft) return send(label);
+                    setInput(draft);
+                    inputRef.current?.focus();
+                  }}
                   activeOpacity={0.7}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.surface, borderRadius: 14, padding: 15 }}
+                  accessibilityRole="button"
+                  accessibilityHint={draft ? 'Fills the message box so you can finish it' : 'Sends this question'}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 13, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.hairline, borderRadius: 16, paddingHorizontal: 15, paddingVertical: 14 }}
                 >
-                  <Text style={{ flex: 1, fontFamily: Fonts.sansMedium, fontSize: 13.5, color: colors.ink }}>{q}</Text>
-                  <ArrowUpRight size={15} color={colors.signal} strokeWidth={2.4} />
+                  <Icon size={18} color={colors.signal} strokeWidth={2.1} />
+                  <Text style={{ flex: 1, fontFamily: Fonts.sansMedium, fontSize: 14.5, color: colors.ink }}>{label}</Text>
+                  {draft
+                    ? <PencilLine size={15} color={colors.mutedForeground} />
+                    : <ArrowUpRight size={15} color={colors.mutedForeground} />}
                 </TouchableOpacity>
               ))}
             </View>
           </View>
         )}
 
-        {messages.map((m, i) => (
-          <View key={i} style={{ flexDirection: 'row', justifyContent: m.role === 'user' ? 'flex-end' : 'flex-start', marginBottom: 12 }}>
-            <View
-              style={{
-                maxWidth: '82%',
-                backgroundColor: m.role === 'user' ? colors.signal : colors.surface,
-                borderRadius: 18,
-                paddingHorizontal: 16,
-                paddingVertical: 13,
-              }}
-            >
-              {m.content
-                ? (
-                  <Text style={{ fontFamily: Fonts.sans, fontSize: 13.5, lineHeight: 21, color: m.role === 'user' ? colors.signalForeground : colors.ink }}>
-                    {m.content}
-                  </Text>
-                )
-                : loading && i === messages.length - 1
-                  ? <ActivityIndicator size="small" color={colors.signal} />
-                  : null}
-              {m.plan && <PlanCard colors={colors} plan={m.plan} />}
-            </View>
+        {messages.map((m, i) => (m.role === 'user' ? (
+          <View key={i} style={{ alignSelf: 'flex-end', maxWidth: '84%', marginBottom: 22, backgroundColor: colors.signal, borderRadius: 20, borderBottomRightRadius: 6, paddingHorizontal: 16, paddingVertical: 11 }}>
+            <Text selectable style={{ fontFamily: Fonts.sans, fontSize: 15, lineHeight: 22, color: colors.signalForeground }}>{m.content}</Text>
           </View>
-        ))}
+        ) : (
+          // No bubble: lists, tables and the plan card need the full width.
+          <View key={i} style={{ marginBottom: 24, gap: 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+              <Sparkles size={14} color={colors.signal} strokeWidth={2.4} />
+              <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12.5, color: colors.mutedStrong }}>Coach</Text>
+            </View>
+            {!!m.content && <Markdown text={m.content} colors={colors} />}
+            {loading && i === messages.length - 1 && <TypingDots color={colors.signal} />}
+            {m.plan && <PlanCard colors={colors} plan={m.plan} />}
+          </View>
+        )))}
 
         {showQuickReplies && (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 16 }}>
@@ -232,9 +290,10 @@ export function ChatScreen({ navigation }: { navigation: any }) {
               <TouchableOpacity
                 key={q}
                 onPress={() => send(q)}
-                style={{ borderRadius: 99, paddingHorizontal: 13, paddingVertical: 8, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.hairline }}
+                accessibilityRole="button"
+                style={{ borderRadius: 99, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.hairline }}
               >
-                <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 11.5, color: colors.mutedStrong }}>{q}</Text>
+                <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 13, color: colors.ink }}>{q}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -243,9 +302,11 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         <View style={{ height: 12 }} />
       </ScrollView>
 
-      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 10, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 12 }}>
-        <View style={{ flex: 1, backgroundColor: colors.surface, borderRadius: 13, paddingHorizontal: 16, justifyContent: 'center' }}>
+      {/* The keyboard's height already includes the home indicator's. */}
+      <View style={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: keyboardHeight > 0 ? 10 : Math.max(insets.bottom, 12) }}>
+        <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.trackMuted, borderRadius: 25, paddingLeft: 18, paddingRight: 5, paddingVertical: 5 }}>
           <TextInput
+            ref={inputRef}
             value={input}
             onChangeText={setInput}
             placeholder="Ask your coach…"
@@ -254,33 +315,59 @@ export function ChatScreen({ navigation }: { navigation: any }) {
             returnKeyType="send"
             onSubmitEditing={() => send(input)}
             editable={!loading}
-            style={{ fontFamily: Fonts.sans, fontSize: 13.5, color: colors.ink, maxHeight: 100, paddingVertical: 14 }}
+            style={{ flex: 1, fontFamily: Fonts.sans, fontSize: 15, color: colors.ink, maxHeight: 120, paddingTop: 10, paddingBottom: 10 }}
           />
+          <TouchableOpacity
+            onPress={() => send(input)}
+            disabled={!canSend}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel="Send"
+            accessibilityState={{ disabled: !canSend, busy: loading }}
+            style={{
+              width: 40,
+              height: 40,
+              borderRadius: 20,
+              backgroundColor: canSend ? colors.signal : colors.surfaceInset,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <ArrowUp size={19} color={canSend ? colors.signalForeground : colors.mutedForeground} strokeWidth={2.6} />
+          </TouchableOpacity>
         </View>
-        <TouchableOpacity
-          onPress={() => send(input)}
-          disabled={!input.trim() || loading}
-          activeOpacity={0.85}
-          style={{
-            width: 46,
-            height: 46,
-            borderRadius: 23,
-            backgroundColor: colors.signal,
-            alignItems: 'center',
-            justifyContent: 'center',
-            opacity: !input.trim() || loading ? 0.4 : 1,
-          }}
-        >
-          {loading
-            ? <ActivityIndicator size="small" color={colors.signalForeground} />
-            : <ArrowUp size={20} color={colors.signalForeground} strokeWidth={2.6} />}
-        </TouchableOpacity>
       </View>
     </View>
   );
 }
 
-function PlanCard({ colors, plan }: { colors: any; plan: PlanSummary }) {
+/** Shown until the reply is complete, under whatever text has arrived. */
+function TypingDots({ color }: { color: string }) {
+  const progress = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const loop = Animated.loop(Animated.timing(progress, { toValue: 1, duration: 1200, useNativeDriver: true }));
+    loop.start();
+    return () => loop.stop();
+  }, [progress]);
+  return (
+    <View accessible accessibilityLabel="Your coach is replying" style={{ flexDirection: 'row', gap: 5, height: 20, alignItems: 'center' }}>
+      {[0.2, 0.4, 0.6].map((peak) => (
+        <Animated.View
+          key={peak}
+          style={{
+            width: 7,
+            height: 7,
+            borderRadius: 4,
+            backgroundColor: color,
+            opacity: progress.interpolate({ inputRange: [0, peak, peak + 0.3, 1], outputRange: [0.25, 1, 0.25, 0.25] }),
+          }}
+        />
+      ))}
+    </View>
+  );
+}
+
+function PlanCard({ colors, plan }: { colors: ThemeColors; plan: PlanSummary }) {
   const hasNutrition = typeof plan.calories === 'number';
   // Lighter-weight than a pre-apply preview: changes still apply immediately
   // (consistent with how every other auto-apply surface in the app works),
@@ -288,7 +375,7 @@ function PlanCard({ colors, plan }: { colors: any; plan: PlanSummary }) {
   // behind a nutrition change — is one tap away right here instead of hidden.
   const [expanded, setExpanded] = useState(false);
   return (
-    <View style={{ marginTop: 12, backgroundColor: colors.surfaceRaised, borderRadius: 16, borderWidth: 1, borderColor: colors.hairline, overflow: 'hidden' }}>
+    <View style={{ backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.hairline, overflow: 'hidden' }}>
       <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 10, letterSpacing: 1, color: colors.progress, textTransform: 'uppercase', padding: 14, paddingBottom: 0 }}>
         Plan
       </Text>
@@ -332,9 +419,7 @@ function PlanCard({ colors, plan }: { colors: any; plan: PlanSummary }) {
               {expanded && (
                 <View style={{ paddingHorizontal: 14, paddingBottom: 14, gap: 10 }}>
                   {plan.details.map((detail, i) => (
-                    <Text key={i} style={{ fontFamily: Fonts.sans, fontSize: 12, lineHeight: 18, color: colors.mutedStrong }}>
-                      {detail}
-                    </Text>
+                    <Markdown key={i} text={detail} colors={colors} small />
                   ))}
                 </View>
               )}
@@ -346,7 +431,7 @@ function PlanCard({ colors, plan }: { colors: any; plan: PlanSummary }) {
   );
 }
 
-function PlanStat({ colors, label, value }: { colors: any; label: string; value: string }) {
+function PlanStat({ colors, label, value }: { colors: ThemeColors; label: string; value: string }) {
   return (
     <View style={{ width: '50%', paddingHorizontal: 14, paddingBottom: 12 }}>
       <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 9, letterSpacing: 0.7, color: colors.mutedForeground, textTransform: 'uppercase' }}>{label}</Text>
