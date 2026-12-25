@@ -8,7 +8,7 @@ import { ChevronLeft, ChevronRight, Plus, Search, X, Clock, Minus, Camera, ScanB
 import { useTheme } from '../theme/useTheme';
 import { Ring, SwipeToDelete, CoachBubble } from '../components/ui';
 import * as api from '../services/api';
-import { calculateMacroTargets, calculateAdaptiveAdjustment } from '@fittrack/core/src/algorithms/macro-calculator';
+import { calculateMacroTargets } from '@fittrack/core/src/algorithms/macro-calculator';
 import { foods as COMMON_FOODS } from '@fittrack/core/src/data/foods';
 import type { FoodLogEntry, FoodItem, MacroTargets } from '@fittrack/core';
 
@@ -42,21 +42,13 @@ export function NutritionScreen({ navigation }: { navigation: any }) {
   const [editServings, setEditServings] = useState(1);
 
   const loadData = useCallback(async () => {
-    const [log, profile, weights] = await Promise.all([
+    const [log, profile] = await Promise.all([
       api.getFoodLogByDate(date),
       api.getUserProfile(),
-      api.getWeightEntries(30),
     ]);
     setEntries(log);
-    if (profile) {
-      const macros = calculateMacroTargets(profile);
-      const adj = calculateAdaptiveAdjustment(macros.calories, weights, profile.goal);
-      setTargets(adj.shouldAdjust ? {
-        ...macros,
-        calories: adj.newCalories,
-        carbs: macros.carbs + Math.round(adj.adjustment / 4),
-      } : macros);
-    }
+    // Adaptive changes only count once applied on the plan card (Settings).
+    if (profile) setTargets(calculateMacroTargets(profile));
   }, [date]);
 
   useEffect(() => { loadData(); }, [loadData]);

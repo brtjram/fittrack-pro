@@ -10,7 +10,8 @@ import { Pill, ChevronLeft, ChevronRight, AlertCircle } from 'lucide-react';
 import { getFoodLogByDate, addFoodLogEntry, updateFoodLogEntry, deleteFoodLogEntry } from '@/lib/stores/nutrition-store';
 import { getWeightEntries } from '@/lib/stores/nutrition-store';
 import { getUserProfile } from '@/lib/stores/user-store';
-import { calculateMacroTargets, calculateAdaptiveAdjustment } from '@/lib/algorithms/macro-calculator';
+import { calculateMacroTargets } from '@/lib/algorithms/macro-calculator';
+import { calculateAdaptiveAdjustment } from '@fittrack/core';
 import type { FoodLogEntry, FoodItem, MealType, MacroTargets } from '@/types';
 import { toDateString } from '@/lib/utils';
 import Link from 'next/link';
@@ -38,18 +39,13 @@ export default function NutritionPage() {
     setEntries(log);
 
     if (profile) {
-      const macros = calculateMacroTargets(profile);
-      const adjustment = calculateAdaptiveAdjustment(macros.calories, weights, profile.goal);
+      // Suggestion only: targets change once it's applied in the mobile app.
+      setTargets(calculateMacroTargets(profile));
+      const adjustment = calculateAdaptiveAdjustment(profile, weights, toDateString());
       if (adjustment.shouldAdjust) {
-        setTargets({
-          ...macros,
-          calories: adjustment.newCalories,
-          carbs: macros.carbs + Math.round(adjustment.adjustment / 4),
-        });
-        setAdjustmentNote(adjustment.reason);
+        setAdjustmentNote(`${adjustment.reason} You can apply this from your profile in the mobile app.`);
       } else {
-        setTargets(macros);
-        setAdjustmentNote(adjustment.reason);
+        setAdjustmentNote(adjustment.status === 'not_applicable' ? null : adjustment.reason);
       }
     }
   };

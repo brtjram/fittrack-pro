@@ -6,7 +6,7 @@ import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
 import { SectionLabel, Sparkline, TrendLineChart, TargetBarChart, PillButton, ListGroup, ListRow, NumberBubble } from '../components/ui';
 import * as api from '../services/api';
-import { calculateMacroTargets, calculateBMR, toDateString, resolveCurrentWeight, resolveLatestBodyFat, convertWeight } from '@fittrack/core';
+import { calculateMacroTargets, calculateBMR, toDateString, resolveCurrentWeight, resolveLatestBodyFat, convertWeight, weeklyRate } from '@fittrack/core';
 import type { WeightEntry, DailyActivity, WorkoutSession, UserProfile, FoodLogEntry } from '@fittrack/core';
 
 const DEFAULT_STEP_TARGET = 10000;
@@ -155,15 +155,13 @@ export function AnalyticsScreen({ navigation }: { navigation: any }) {
   }
 
   const latestWeight = sortedWeights.length ? sortedWeights[sortedWeights.length - 1].weightLbs : null;
-  const weeklyRate = sortedWeights.length >= 2
-    ? sortedWeights[sortedWeights.length - 1].weightLbs - sortedWeights[Math.max(0, sortedWeights.length - 8)].weightLbs
-    : 0;
+  const recentRate = weeklyRate(sortedWeights);
   // Goal math above (weightGoalPct, weightToGo, projectionText) stays in raw
   // lbs throughout since profile.targetWeightLbs is stored in lbs too — only
   // what's actually shown on screen converts, right at render time.
   const weightUnit = profile?.weightUnit ?? 'lb';
   const displayWeight = latestWeight !== null ? convertWeight(latestWeight, weightUnit) : null;
-  const displayWeeklyRate = convertWeight(weeklyRate, weightUnit);
+  const displayRate = recentRate !== null ? convertWeight(recentRate, weightUnit) : null;
   const latestWaistEntry = [...sortedWeights].reverse().find((w) => w.waistIn != null) ?? null;
 
   // Body fat only rides along with a weigh-in on days a smart scale actually
@@ -254,13 +252,19 @@ export function AnalyticsScreen({ navigation }: { navigation: any }) {
   const avgDeficit = bmr !== null && avgConsumed !== null && avgCaloriesOut !== null ? avgCaloriesOut - avgConsumed : null;
 
   let projectionText: string | null = null;
-  if (profile && latestWeight !== null && weeklyRate !== 0) {
+  // A rate that displays as "steady" would project a date years out.
+  if (profile && latestWeight !== null && recentRate !== null && displayRate !== 0) {
     const remaining = latestWeight - profile.targetWeightLbs;
-    const movingTowardGoal = (remaining > 0 && weeklyRate < 0) || (remaining < 0 && weeklyRate > 0);
+    const movingTowardGoal = (remaining > 0 && recentRate < 0) || (remaining < 0 && recentRate > 0);
     if (movingTowardGoal) {
-      const weeksToGoal = Math.abs(remaining / weeklyRate);
+      const weeksToGoal = Math.abs(remaining / recentRate);
       const projected = new Date(Date.now() + weeksToGoal * 7 * 24 * 60 * 60 * 1000);
-      projectionText = `On this rate you'll hit ${profile.targetWeightLbs} lb in the week of ${projected.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}.`;
+      const projectedLabel = projected.toLocaleDateString('en-US', {
+        month: 'long',
+        day: 'numeric',
+        year: projected.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined,
+      });
+      projectionText = `At your recent trend you'll hit ${profile.targetWeightLbs} lb in the week of ${projectedLabel}.`;
     }
   }
 
@@ -312,11 +316,13 @@ export function AnalyticsScreen({ navigation }: { navigation: any }) {
                     <Plus size={12} color={colors.signalForeground} strokeWidth={2.8} />
                     <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 11.5, color: colors.signalForeground }}>Add</Text>
                   </TouchableOpacity>
-                  <View style={[styles.trendBadge, { backgroundColor: weeklyRate <= 0 ? 'rgba(201,232,74,0.14)' : 'rgba(245,145,72,0.14)' }]}>
-                    <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: weeklyRate <= 0 ? colors.progress : colors.signal }}>
-                      {weeklyRate === 0 ? 'steady' : `${displayWeeklyRate.toFixed(1)} ${weightUnit}/wk`}
-                    </Text>
-                  </View>
+                  {displayRate !== null && (
+                    <View style={[styles.trendBadge, { backgroundColor: displayRate <= 0 ? 'rgba(201,232,74,0.14)' : 'rgba(245,145,72,0.14)' }]}>
+                      <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: displayRate <= 0 ? colors.progress : colors.signal }}>
+                        {displayRate === 0 ? 'Recent: steady' : `Recent: ${displayRate > 0 ? '+' : ''}${displayRate.toFixed(1)} ${weightUnit}/wk`}
+                      </Text>
+                    </View>
+                  )}
                 </View>
               </View>
               {sortedWeights.length >= 2 && (

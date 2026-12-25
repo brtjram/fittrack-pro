@@ -24,7 +24,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.brtjram.fittrackpro",
-      "buildNumber": "30",
+      "buildNumber": "32",
       "config": {
         "usesNonExemptEncryption": false
       },

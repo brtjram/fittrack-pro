@@ -4,6 +4,7 @@ export * from './types';
 // Algorithms
 export * from './algorithms/progressive-overload';
 export * from './algorithms/macro-calculator';
+export * from './algorithms/adaptive-plan';
 export * from './algorithms/workout-generator';
 export * from './algorithms/activity-analyzer';
 export * from './algorithms/challenge-phases';

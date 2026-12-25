@@ -12,8 +12,9 @@ import { Fonts } from '../theme/fonts';
 import { Ring, Sparkline, SectionLabel, CoachBubble } from '../components/ui';
 import { HeroVisual } from '../components/HeroVisual';
 import * as api from '../services/api';
-import { calculateMacroTargets, calculateAdaptiveAdjustment } from '@fittrack/core/src/algorithms/macro-calculator';
+import { calculateMacroTargets } from '@fittrack/core/src/algorithms/macro-calculator';
 import { analyzeActivity, shouldSuggestRestDay } from '@fittrack/core/src/algorithms/activity-analyzer';
+import { calculateAdaptiveAdjustment, roundTo, weeklyRate } from '@fittrack/core';
 import type { WorkoutSession, WeightEntry, DailyActivity } from '@fittrack/core';
 
 // Mirrors the day-count baked into each split's label elsewhere (Settings'
@@ -89,11 +90,8 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
         const activityInsight = analyzeActivity(activities);
         const hour = new Date().getHours();
 
-        if (weightEntries.length > 0) {
-          const sorted = [...weightEntries].sort((a, b) => b.date.localeCompare(a.date));
-          const adj = calculateAdaptiveAdjustment(macros.calories, weightEntries, profile.goal);
-          if (adj.shouldAdjust) insightsList.push(adj.reason);
-        }
+        const adj = calculateAdaptiveAdjustment(profile, weightEntries, toDateString());
+        if (adj.shouldAdjust) insightsList.push(`${adj.reason} You can apply this from your profile.`);
 
         // Evening "how far behind today" comparison. Steps, weekly workout
         // pace, and protein are all the same kind of signal — you're short
@@ -223,9 +221,8 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
 
   const sortedWeights = [...weights].sort((a, b) => a.date.localeCompare(b.date));
   const latestWeight = sortedWeights.length > 0 ? sortedWeights[sortedWeights.length - 1].weightLbs : null;
-  const weeklyRate = sortedWeights.length >= 2
-    ? sortedWeights[sortedWeights.length - 1].weightLbs - sortedWeights[Math.max(0, sortedWeights.length - 8)].weightLbs
-    : 0;
+  const rawRate = weeklyRate(sortedWeights);
+  const recentRate = rawRate !== null ? roundTo(rawRate, 1) : null;
   const totalChange = sortedWeights.length >= 2 ? sortedWeights[sortedWeights.length - 1].weightLbs - sortedWeights[0].weightLbs : 0;
   const sinceDate = sortedWeights.length >= 2
     ? new Date(sortedWeights[0].date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
@@ -384,11 +381,13 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
                 <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 28, letterSpacing: -0.5, color: colors.ink }}>{latestWeight}</Text>
                 <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 12, color: colors.mutedForeground, marginLeft: 7 }}>lb</Text>
               </View>
-              <View style={[styles.trendBadge, { backgroundColor: weeklyRate <= 0 ? 'rgba(201,232,74,0.14)' : 'rgba(245,145,72,0.14)' }]}>
-                <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: weeklyRate <= 0 ? colors.progress : colors.signal }}>
-                  {weeklyRate === 0 ? 'steady' : `${weeklyRate > 0 ? '+' : ''}${weeklyRate.toFixed(1)} lb/wk`}
-                </Text>
-              </View>
+              {recentRate !== null && (
+                <View style={[styles.trendBadge, { backgroundColor: recentRate <= 0 ? 'rgba(201,232,74,0.14)' : 'rgba(245,145,72,0.14)' }]}>
+                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: recentRate <= 0 ? colors.progress : colors.signal }}>
+                    {recentRate === 0 ? 'Recent: steady' : `Recent: ${recentRate > 0 ? '+' : ''}${recentRate.toFixed(1)} lb/wk`}
+                  </Text>
+                </View>
+              )}
             </View>
             <View style={{ marginTop: 10 }}>
               <Sparkline values={sortedWeights.map((w) => w.weightLbs)} width={296} height={64} color={colors.progress} dotColor={colors.faint} />

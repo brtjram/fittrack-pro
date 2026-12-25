@@ -174,7 +174,13 @@ export async function POST(request: NextRequest) {
 }
 
 async function handleChat(request: NextRequest, userId: string) {
-  const { messages } = await request.json() as { messages: { role: 'user' | 'assistant'; content: string }[] };
+  const { messages: rawMessages } = await request.json() as { messages: { role: 'user' | 'assistant'; content: string }[] };
+  // Clients post their whole UI message objects back (e.g. the mobile app's
+  // `plan` card data). Anthropic rejects unknown fields and empty content, so
+  // forward only role/content.
+  const messages = rawMessages
+    .filter((m) => typeof m.content === 'string' && m.content.trim() !== '')
+    .map(({ role, content }) => ({ role, content }));
 
   const [profile, challenge, coachMemories] = await Promise.all([
     prisma.fitnessProfile.findUnique({ where: { userId } }),
@@ -415,10 +421,16 @@ You have long-term memory of this user from past sessions (below, if any exists)
       const encoder = new TextEncoder();
       const readable = new ReadableStream({
         async start(controller) {
-          for await (const chunk of followUp) {
-            if (chunk.type === 'content_block_delta' && chunk.delta.type === 'text_delta') {
-              controller.enqueue(encoder.encode(chunk.delta.text));
+          // Errors here happen after POST has returned, so its catch can't see them.
+          try {
+            for await (const chunk of followUp) {
+              if (chunk.type === 'content_block_delta' && chunk.delta.type === 'text_delta') {
+                controller.enqueue(encoder.encode(chunk.delta.text));
+              }
             }
+          } catch (err) {
+            console.error('[api/chat] Follow-up stream failed:', err);
+            controller.enqueue(encoder.encode('\n\nSorry, I hit a snag finishing that reply.'));
           }
           if (planSummary) {
             controller.enqueue(encoder.encode(`\n<<<PLAN>>>${JSON.stringify(planSummary)}`));
@@ -449,10 +461,16 @@ You have long-term memory of this user from past sessions (below, if any exists)
   const encoder = new TextEncoder();
   const readable = new ReadableStream({
     async start(controller) {
-      for await (const chunk of stream) {
-        if (chunk.type === 'content_block_delta' && chunk.delta.type === 'text_delta') {
-          controller.enqueue(encoder.encode(chunk.delta.text));
+      // Errors here happen after POST has returned, so its catch can't see them.
+      try {
+        for await (const chunk of stream) {
+          if (chunk.type === 'content_block_delta' && chunk.delta.type === 'text_delta') {
+            controller.enqueue(encoder.encode(chunk.delta.text));
+          }
         }
+      } catch (err) {
+        console.error('[api/chat] Stream failed:', err);
+        controller.enqueue(encoder.encode('\n\nSorry, I hit a snag processing that. Mind trying again?'));
       }
       controller.close();
     },
