@@ -1,18 +1,16 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, RefreshControl, ActivityIndicator, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Footprints, UtensilsCrossed, Flame, Plus, Ruler, Camera, Moon } from 'lucide-react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import { ChevronRight, Footprints, UtensilsCrossed, Plus, Ruler, Camera, Moon } from 'lucide-react-native';
 import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
 import { SectionLabel, Sparkline, TrendLineChart, TargetBarChart, PillButton, ListGroup, ListRow, NumberBubble } from '../components/ui';
+import { CalorieDeficitCard, DEFICIT_MAX_DAYS } from '../components/CalorieDeficitCard';
 import * as api from '../services/api';
-import { calculateMacroTargets, calculateBMR, toDateString, resolveCurrentWeight, resolveLatestBodyFat, convertWeight, weeklyRate } from '@fittrack/core';
-import type { WeightEntry, DailyActivity, WorkoutSession, UserProfile, FoodLogEntry } from '@fittrack/core';
-
-const DEFAULT_STEP_TARGET = 10000;
-// No per-user sleep goal exists yet (unlike stepTarget), so this mirrors the
-// generic 7-9hr adult recommendation most recovery guidance anchors to.
-const DEFAULT_SLEEP_TARGET_HOURS = 8;
+import { getLastHealthSyncDate } from '../services/healthkit';
+import { shiftDate, toDateString, resolveCurrentWeight, resolveLatestBodyFat, convertWeight, weeklyRate, habitTarget, meetsHabitGoal, DEFAULT_STEP_TARGET, DEFAULT_SLEEP_TARGET_HOURS } from '@fittrack/core';
+import type { WeightEntry, DailyActivity, WorkoutSession, UserProfile, FoodLogEntry, HabitId } from '@fittrack/core';
 
 type TabId = 'body' | 'strength' | 'habits';
 
@@ -60,7 +58,7 @@ function buildLiftTrends(workouts: WorkoutSession[]): LiftTrend[] {
   return trends.sort((a, b) => b.sessionCount - a.sessionCount);
 }
 
-export function AnalyticsScreen({ navigation }: { navigation: any }) {
+export function AnalyticsScreen({ navigation, route }: { navigation: any; route?: any }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
@@ -71,6 +69,7 @@ export function AnalyticsScreen({ navigation }: { navigation: any }) {
   const [activities, setActivities] = useState<DailyActivity[]>([]);
   const [profile, setProfile] = useState<UserProfile | undefined>();
   const [foodLogs, setFoodLogs] = useState<FoodLogEntry[]>([]);
+  const [healthSyncedOn, setHealthSyncedOn] = useState<string | null>(null);
   const [photoCount, setPhotoCount] = useState(0);
   const [waistEditing, setWaistEditing] = useState(false);
   const [savingWaist, setSavingWaist] = useState(false);
@@ -79,16 +78,15 @@ export function AnalyticsScreen({ navigation }: { navigation: any }) {
 
   const loadData = useCallback(async () => {
     try {
-      const today = new Date();
-      const sevenDaysAgoStr = toDateString(new Date(today.getTime() - 6 * 24 * 60 * 60 * 1000));
-      const todayStr = toDateString(today);
-      const [w, a, s, p, f, photos] = await Promise.all([
+      const todayStr = toDateString();
+      const [w, a, s, p, f, photos, syncedOn] = await Promise.all([
         api.getWeightEntries(90),
         api.getDailyActivities(60),
         api.getRecentWorkouts(60),
         api.getUserProfile(),
-        api.getFoodLogByDateRange(sevenDaysAgoStr, todayStr),
+        api.getFoodLogByDateRange(shiftDate(todayStr, -DEFICIT_MAX_DAYS), todayStr),
         api.getProgressPhotos(todayStr),
+        getLastHealthSyncDate(),
       ]);
       setWeights(w);
       setWorkouts(s);
@@ -96,13 +94,18 @@ export function AnalyticsScreen({ navigation }: { navigation: any }) {
       setProfile(p);
       setFoodLogs(f);
       setPhotoCount(photos.length);
+      setHealthSyncedOn(syncedOn);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   }, []);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  // On focus, so a weigh-in or photo saved on its own page shows on return.
+  useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
+  // Today's deficit card asks for the Body view. Each navigate() passes a new
+  // params object, so this runs again even when the view asked for is the same.
+  useEffect(() => { if (route?.params?.tab) setTab(route.params.tab); }, [route?.params]);
   const onRefresh = useCallback(() => { setRefreshing(true); loadData(); }, [loadData]);
 
   // Derived from state directly (not gated behind the loading check below)
@@ -218,38 +221,15 @@ export function AnalyticsScreen({ navigation }: { navigation: any }) {
     caloriesByDate.set(key, (caloriesByDate.get(key) ?? 0) + f.calories);
   }
   const caloriesSeries = last7Dates.map((d) => Math.round(caloriesByDate.get(d) ?? 0));
-  const calorieTarget = profile ? calculateMacroTargets(profile).calories : null;
+  const calorieTarget = habitTarget('diet', profile);
   // "Adherent" means within 10% of target on either side, not just at/over
   // it — the bar highlight has to follow the same band, or a well-logged
   // under-target day (which counts toward the 2/7 badge) renders as a dead
   // muted bar right next to the days that don't count.
   const dietHighlight = calorieTarget !== null
-    ? caloriesSeries.map((c) => c > 0 && Math.abs(c - calorieTarget) <= calorieTarget * 0.1)
+    ? caloriesSeries.map((c) => meetsHabitGoal('diet', c, calorieTarget))
     : caloriesSeries.map(() => false);
   const calorieGoalDays = dietHighlight.filter(Boolean).length;
-
-  // "Calories out" per day = BMR (maintenance at rest) + that day's actual
-  // active calories burned — not the flat calculateTDEE() number, which just
-  // assumes a fixed activity-level multiplier and would double-count (or
-  // miss) whatever HealthKit actually measured that specific day.
-  const bmr = profile ? Math.round(calculateBMR(profile)) : null;
-  const activeCaloriesByDate = new Map(validActivities.map((a) => [a.date, a.activeCalories]));
-  const caloriesOutSeries = last7Dates.map((d) => (bmr ?? 0) + (activeCaloriesByDate.get(d) ?? 0));
-  // A deficit day (consumed <= total burn) is the *good* outcome here, the
-  // opposite of the steps/diet charts where meeting-or-beating the line is
-  // good — so the highlight rule has to flip too, or every deficit day (the
-  // whole point of the "N cal deficit" badge) renders as an invisible muted
-  // bar.
-  const deficitHighlight = caloriesSeries.map((c, i) => c > 0 && c <= caloriesOutSeries[i]);
-
-  const loggedDayIdx = caloriesSeries.map((c, i) => (c > 0 ? i : -1)).filter((i) => i >= 0);
-  const avgConsumed = loggedDayIdx.length
-    ? Math.round(loggedDayIdx.reduce((a, i) => a + caloriesSeries[i], 0) / loggedDayIdx.length)
-    : null;
-  const avgCaloriesOut = loggedDayIdx.length
-    ? Math.round(loggedDayIdx.reduce((a, i) => a + caloriesOutSeries[i], 0) / loggedDayIdx.length)
-    : null;
-  const avgDeficit = bmr !== null && avgConsumed !== null && avgCaloriesOut !== null ? avgCaloriesOut - avgConsumed : null;
 
   let projectionText: string | null = null;
   // A rate that displays as "steady" would project a date years out.
@@ -278,8 +258,8 @@ export function AnalyticsScreen({ navigation }: { navigation: any }) {
     >
       <View style={[styles.header, { paddingTop: insets.top + 16 }]}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          {/* Progress is a tab root now (ProgressStackNavigator's only other
-              screen, StrengthDetail, has its own back chevron), so unlike
+          {/* Progress is a tab root now (ProgressStackNavigator's other
+              screens, the detail pages, have their own back chevron), so unlike
               when this screen could also be reached as a root-stack push,
               it never needs a way back of its own — matches Today/Train/Food. */}
           <Text style={{ fontFamily: Fonts.serif, fontSize: 28, color: colors.ink }}>Progress</Text>
@@ -348,6 +328,10 @@ export function AnalyticsScreen({ navigation }: { navigation: any }) {
               onPress={() => navigation.getParent()?.navigate('WeighIn')}
             />
           )}
+
+          <View style={{ marginHorizontal: 16, marginTop: 16 }}>
+            <CalorieDeficitCard colors={colors} profile={profile} foodLogs={foodLogs} activities={validActivities} healthSyncedOn={healthSyncedOn} />
+          </View>
 
           <View style={[styles.card, { backgroundColor: colors.surface, marginHorizontal: 16, marginTop: 16 }]}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
@@ -498,14 +482,17 @@ export function AnalyticsScreen({ navigation }: { navigation: any }) {
 
       {tab === 'habits' && (
         <View style={{ paddingBottom: 24, paddingTop: 22, paddingHorizontal: 16, gap: 16 }}>
-          <View style={[styles.card, { backgroundColor: colors.surface }]}>
+          <HabitCard habit="steps" label={`Steps vs target, ${stepGoalDays} of 7 days`} colors={colors} navigation={navigation}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Footprints size={18} color={colors.info} />
                 <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.ink }}>Steps vs target</Text>
               </View>
-              <View style={[styles.trendBadge, { backgroundColor: 'rgba(63,110,150,0.14)' }]}>
-                <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.info }}>{stepGoalDays}/7 days</Text>
+              <View style={styles.habitBadgeRow}>
+                <View style={[styles.trendBadge, { backgroundColor: 'rgba(63,110,150,0.14)' }]}>
+                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.info }}>{stepGoalDays}/7 days</Text>
+                </View>
+                <ChevronRight size={16} color={colors.mutedForeground} />
               </View>
             </View>
             <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.mutedForeground, marginBottom: 14 }}>
@@ -521,16 +508,19 @@ export function AnalyticsScreen({ navigation }: { navigation: any }) {
               mutedColor={colors.trackMuted}
               targetColor={colors.mutedStrong}
             />
-          </View>
+          </HabitCard>
 
-          <View style={[styles.card, { backgroundColor: colors.surface }]}>
+          <HabitCard habit="sleep" label={`Sleep vs target, ${sleepGoalDays} of 7 days`} colors={colors} navigation={navigation}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Moon size={18} color={colors.info} />
                 <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.ink }}>Sleep vs target</Text>
               </View>
-              <View style={[styles.trendBadge, { backgroundColor: 'rgba(63,110,150,0.14)' }]}>
-                <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.info }}>{sleepGoalDays}/7 days</Text>
+              <View style={styles.habitBadgeRow}>
+                <View style={[styles.trendBadge, { backgroundColor: 'rgba(63,110,150,0.14)' }]}>
+                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.info }}>{sleepGoalDays}/7 days</Text>
+                </View>
+                <ChevronRight size={16} color={colors.mutedForeground} />
               </View>
             </View>
             <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.mutedForeground, marginBottom: 14 }}>
@@ -546,19 +536,22 @@ export function AnalyticsScreen({ navigation }: { navigation: any }) {
               mutedColor={colors.trackMuted}
               targetColor={colors.mutedStrong}
             />
-          </View>
+          </HabitCard>
 
-          <View style={[styles.card, { backgroundColor: colors.surface }]}>
+          <HabitCard habit="diet" label={calorieTarget !== null ? `Diet adherence, ${calorieGoalDays} of 7 days` : 'Diet adherence'} colors={colors} navigation={navigation}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <UtensilsCrossed size={18} color={colors.signal} />
                 <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.ink }}>Diet adherence</Text>
               </View>
-              {calorieTarget !== null && (
-                <View style={[styles.trendBadge, { backgroundColor: 'rgba(245,145,72,0.14)' }]}>
-                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.signal }}>{calorieGoalDays}/7 days</Text>
-                </View>
-              )}
+              <View style={styles.habitBadgeRow}>
+                {calorieTarget !== null && (
+                  <View style={[styles.trendBadge, { backgroundColor: 'rgba(245,145,72,0.14)' }]}>
+                    <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.signal }}>{calorieGoalDays}/7 days</Text>
+                  </View>
+                )}
+                <ChevronRight size={16} color={colors.mutedForeground} />
+              </View>
             </View>
             {calorieTarget !== null ? (
               <>
@@ -582,48 +575,24 @@ export function AnalyticsScreen({ navigation }: { navigation: any }) {
                 Complete your profile to see a calorie target.
               </Text>
             )}
-          </View>
-
-          <View style={[styles.card, { backgroundColor: colors.surface }]}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Flame size={18} color={colors.progress} />
-                <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.ink }}>Calories vs total burn</Text>
-              </View>
-              {avgDeficit !== null && (
-                <View style={[styles.trendBadge, { backgroundColor: 'rgba(201,232,74,0.14)' }]}>
-                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12, color: colors.progress }}>
-                    {Math.abs(avgDeficit).toLocaleString()} cal {avgDeficit >= 0 ? 'deficit' : 'surplus'}
-                  </Text>
-                </View>
-              )}
-            </View>
-            {bmr !== null ? (
-              <>
-                <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.mutedForeground, marginBottom: 14 }}>
-                  Consumed vs maintenance ({bmr.toLocaleString()}) plus daily active calories burned
-                </Text>
-                <TargetBarChart
-                  values={caloriesSeries}
-                  labels={dayLabels}
-                  target={caloriesOutSeries}
-                  highlight={deficitHighlight}
-                  width={296}
-                  height={84}
-                  color={colors.progress}
-                  mutedColor={colors.trackMuted}
-                  targetColor={colors.mutedStrong}
-                />
-              </>
-            ) : (
-              <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.mutedForeground }}>
-                Complete your profile to see your maintenance calories.
-              </Text>
-            )}
-          </View>
+          </HabitCard>
         </View>
       )}
     </ScrollView>
+  );
+}
+
+function HabitCard({ habit, label, colors, navigation, children }: { habit: HabitId; label: string; colors: any; navigation: any; children: React.ReactNode }) {
+  return (
+    <TouchableOpacity
+      style={[styles.card, { backgroundColor: colors.surface }]}
+      onPress={() => navigation.navigate('HabitDetail', { habit })}
+      activeOpacity={0.6}
+      accessibilityRole="button"
+      accessibilityLabel={`${label}. Open details`}
+    >
+      {children}
+    </TouchableOpacity>
   );
 }
 
@@ -681,6 +650,7 @@ const styles = StyleSheet.create({
   tabBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 7 },
   card: { borderRadius: 18, padding: 20 },
   trendBadge: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 99 },
+  habitBadgeRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   logWeightBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 99 },
   tileRow: { flexDirection: 'row', gap: 10, marginHorizontal: 16, marginTop: 12, marginBottom: 24 },
   tile: { flex: 1, borderRadius: 16, padding: 16 },

@@ -3,7 +3,7 @@
 // close to the design doc instead of re-deriving these primitives per file.
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, TextInput, StyleSheet, Animated, PanResponder } from 'react-native';
-import Svg, { Circle, Path, Line } from 'react-native-svg';
+import Svg, { Circle, Path, Line, Rect } from 'react-native-svg';
 import { ChevronRight, Check, Trash2, Sparkles } from 'lucide-react-native';
 import { Fonts } from '../theme/fonts';
 import type { ThemeColors } from '../theme/colors';
@@ -553,6 +553,102 @@ export function TargetBarChart({
           </View>
         </View>
       )}
+    </View>
+  );
+}
+
+export interface DeltaBar {
+  value: number | null; // null = no value for this day: a hollow dot, never a bar
+  label?: string;       // x-axis label; leave most out on long ranges
+  faded?: boolean;
+  color?: string;       // overrides the positive/negative color
+  a11y: string;
+}
+
+// Bars above and below a zero line, with an optional dashed goal line. The
+// signed counterpart of TargetBarChart, whose bars can only grow up from 0.
+// Also used for unsigned values that need days without data, tap to select or
+// ranges past a week; those pass formatY to drop the +/− on the axis.
+export function DeltaBarChart({
+  bars, goal, width = 296, height = 120, positiveColor, negativeColor, mutedColor, axisColor, selected, onSelect, formatY,
+}: {
+  bars: DeltaBar[]; goal?: number | null; width?: number; height?: number;
+  positiveColor: string; negativeColor: string; mutedColor: string; axisColor: string;
+  selected?: number; onSelect?: (index: number) => void; formatY?: (n: number) => string;
+}) {
+  const axisWidth = 40;
+  const chartWidth = width - axisWidth;
+  const gap = bars.length <= 7 ? 9 : bars.length <= 14 ? 5 : 2;
+  const barW = (chartWidth - gap * (bars.length - 1)) / bars.length;
+
+  const known = [0, goal ?? 0, ...bars.map((b) => b.value ?? 0)];
+  const max = Math.max(...known);
+  const min = Math.min(...known);
+  const yOf = (v: number) => ((max - v) / (max - min || 1)) * (height - 2) + 1;
+  const zeroY = max === min ? height / 2 : yOf(0);
+  // Zero always gets a label; an extreme too close to it would overlap.
+  const ticks = [max, min].filter((v) => v !== 0 && Math.abs(yOf(v) - zeroY) >= 14);
+
+  const labelWidth = 48;
+  return (
+    <View style={{ width }}>
+      <View style={{ flexDirection: 'row' }}>
+        <View style={{ width: axisWidth, height }}>
+          {[0, ...ticks].map((v) => (
+            <Text key={v} style={{ position: 'absolute', right: 6, top: (v === 0 ? zeroY : yOf(v)) - 6, fontSize: 9, lineHeight: 12, fontFamily: Fonts.sans, color: axisColor }}>
+              {formatY ? formatY(v) : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(Math.round(v)).toLocaleString()}`}
+            </Text>
+          ))}
+        </View>
+        <View style={{ width: chartWidth, height }}>
+          <Svg width={chartWidth} height={height}>
+            {bars.map((b, i) => {
+              const x = i * (barW + gap);
+              const dim = selected !== undefined && selected !== i;
+              if (b.value === null) {
+                // Kept inside the chart when zero sits on its top or bottom edge.
+                return <Circle key={i} cx={x + barW / 2} cy={Math.max(3, Math.min(height - 3, zeroY))} r={2.5} stroke={axisColor} strokeWidth={1} fill="none" opacity={dim ? 0.5 : 1} />;
+              }
+              const y = yOf(b.value);
+              return (
+                <Rect
+                  key={i} x={x} y={Math.min(y, zeroY)} width={barW} height={Math.max(2, Math.abs(y - zeroY))}
+                  rx={Math.min(3, barW / 3)} fill={b.color ?? (b.value >= 0 ? positiveColor : negativeColor)}
+                  opacity={(b.faded ? 0.5 : 1) * (dim ? 0.5 : 1)}
+                />
+              );
+            })}
+            <Line x1={0} y1={zeroY} x2={chartWidth} y2={zeroY} stroke={mutedColor} strokeWidth={1} />
+            {goal ? <Line x1={0} y1={yOf(goal)} x2={chartWidth} y2={yOf(goal)} stroke={axisColor} strokeWidth={1.5} strokeDasharray="4,4" /> : null}
+          </Svg>
+          {onSelect && (
+            <View style={[StyleSheet.absoluteFill, { flexDirection: 'row' }]}>
+              {bars.map((b, i) => (
+                <TouchableOpacity
+                  key={i} style={{ flex: 1 }} activeOpacity={1} onPress={() => onSelect(i)}
+                  accessibilityRole="button" accessibilityLabel={b.a11y} accessibilityState={{ selected: selected === i }}
+                />
+              ))}
+            </View>
+          )}
+        </View>
+      </View>
+      <View style={{ height: 13, marginTop: 6, marginLeft: axisWidth }}>
+        {bars.map((b, i) => {
+          if (!b.label) return null;
+          const center = i * (barW + gap) + barW / 2;
+          // Long labels on the outer bars stay inside the chart.
+          const left = b.label.length > 2
+            ? Math.max(0, Math.min(chartWidth - labelWidth, center - labelWidth / 2))
+            : center - labelWidth / 2;
+          const textAlign = left > center - labelWidth / 2 ? 'left' : left < center - labelWidth / 2 ? 'right' : 'center';
+          return (
+            <Text key={i} style={{ position: 'absolute', left, width: labelWidth, textAlign, fontSize: 9.5, fontFamily: Fonts.sans, color: axisColor }}>
+              {b.label}
+            </Text>
+          );
+        })}
+      </View>
     </View>
   );
 }

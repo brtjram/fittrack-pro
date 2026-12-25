@@ -181,6 +181,27 @@ const statements = [
 
   // Added for sleep tracking (HealthKit sleep analysis + recovery view).
   `ALTER TABLE "DailyActivity" ADD COLUMN "sleepHours" REAL`,
+
+  // Added for profile pictures.
+  `CREATE TABLE IF NOT EXISTS "Avatar" (
+    "userId" TEXT NOT NULL PRIMARY KEY,
+    "version" TEXT NOT NULL,
+    "blobPathname" TEXT NOT NULL,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "Avatar_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+  )`,
+
+  // Added for the read-only MCP server.
+  `CREATE TABLE IF NOT EXISTS "McpReadToken" (
+    "userId" TEXT NOT NULL PRIMARY KEY,
+    "tokenHash" TEXT NOT NULL,
+    "timezone" TEXT NOT NULL DEFAULT 'UTC',
+    "lastUsedAt" DATETIME,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "McpReadToken_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+  )`,
+
+  `CREATE UNIQUE INDEX IF NOT EXISTS "McpReadToken_tokenHash_key" ON "McpReadToken"("tokenHash")`,
 ];
 
 async function migrate() {

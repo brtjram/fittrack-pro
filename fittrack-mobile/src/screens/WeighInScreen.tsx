@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ActivityIndicator, StyleSheet } from 'react-native';
-import { TrendingDown, TrendingUp } from 'lucide-react-native';
+import { View, Text, TextInput, TouchableOpacity, ScrollView, ActivityIndicator, StyleSheet } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ChevronLeft, TrendingDown, TrendingUp } from 'lucide-react-native';
 import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
 import { Sparkline, PillButton, Divider } from '../components/ui';
@@ -18,6 +19,7 @@ function toDateString(d?: Date): string {
 
 export function WeighInScreen({ navigation }: { navigation: any }) {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const [weights, setWeights] = useState<WeightEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [value, setValue] = useState(0); // always lbs — the storage/API unit
@@ -82,9 +84,18 @@ export function WeighInScreen({ navigation }: { navigation: any }) {
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.canvas, justifyContent: 'flex-end' }}>
-      <View style={[styles.sheet, { backgroundColor: colors.surfaceRaised }]}>
-        <View style={[styles.grabber, { backgroundColor: colors.surfaceInset }]} />
+    <View style={{ flex: 1, backgroundColor: colors.canvas }}>
+      <View style={[styles.topBar, { paddingTop: insets.top + 12 }]}>
+        <TouchableOpacity
+          onPress={() => navigation.goBack()}
+          style={[styles.circleBtn, { backgroundColor: colors.surface }]}
+          accessibilityRole="button"
+          accessibilityLabel="Back"
+        >
+          <ChevronLeft size={19} color={colors.ink} />
+        </TouchableOpacity>
+      </View>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
         <View style={styles.titleRow}>
           <Text style={{ fontFamily: Fonts.serif, fontSize: 25, color: colors.ink }}>This morning</Text>
           <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 12, color: colors.mutedForeground }}>
@@ -146,15 +157,16 @@ export function WeighInScreen({ navigation }: { navigation: any }) {
         <View style={{ marginTop: 18 }}>
           <PillButton label={saving ? 'Saving…' : 'Save weigh-in'} colors={colors} onPress={save} disabled={saving} />
         </View>
-      </View>
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  sheet: { borderTopLeftRadius: 26, borderTopRightRadius: 26, padding: 20, paddingBottom: 40 },
-  grabber: { width: 38, height: 4, borderRadius: 2, alignSelf: 'center', marginBottom: 18 },
+  topBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingBottom: 8 },
+  circleBtn: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  content: { padding: 20, paddingBottom: 40 },
   titleRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
   readout: { alignItems: 'center', marginTop: 18, gap: 2 },
   adjustBtn: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },

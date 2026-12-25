@@ -15,6 +15,13 @@ const HK_SLEEP_ANALYSIS = 'HKCategoryTypeIdentifierSleepAnalysis';
 // RCTAppleHealthKit+Queries.m value mapping.
 const ASLEEP_VALUES = new Set(['ASLEEP', 'CORE', 'DEEP', 'REM']);
 
+// Asleep samples at most this far apart belong to the same sleep. Long enough
+// for a wakeful stretch in the night, short enough to leave a daytime nap alone.
+const MAX_SLEEP_GAP_MS = 3 * 60 * 60 * 1000;
+
+// Range of the "Re-sync last 60 days" button on the Apple Health screen.
+export const RESYNC_DAYS = 60;
+
 const HEALTHKIT_ENABLED_KEY = 'healthkit_enabled';
 const HEALTHKIT_LAST_SYNC_KEY = 'healthkit_last_sync';
 
@@ -41,7 +48,7 @@ export interface HealthKitDayData {
   steps: number;
   activeCalories: number;
   restingHeartRate: number | null;
-  sleepHours: number | null;
+  sleepHours: number | null; // 0: none, but sleep samples ended this day (see getSleepAnalysis)
   weight: number | null; // in lbs
   bodyFatPercent: number | null;
 }
@@ -78,6 +85,17 @@ export async function getHealthKitStatus(): Promise<HealthKitStatus> {
   const enabled = (await getValue(HEALTHKIT_ENABLED_KEY)) === 'true';
   const lastSync = await getValue(HEALTHKIT_LAST_SYNC_KEY);
   return { available: true, enabled, lastSync };
+}
+
+// Local calendar date of the last sync. Null if this phone has never synced (or
+// the stored value can't be read), which callers treat as "unknown".
+export async function getLastHealthSyncDate(): Promise<string | null> {
+  try {
+    const { lastSync } = await getHealthKitStatus();
+    return lastSync ? toDateString(new Date(lastSync)) : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function setHealthKitEnabled(enabled: boolean): Promise<void> {
@@ -325,13 +343,32 @@ function getSleepAnalysis(startDate: Date, endDate: Date): Promise<{ date: strin
         // how Apple's own Health app attributes sleep. In-bed and awake
         // samples overlap with asleep samples for the same session, so only
         // ASLEEP_VALUES rows are counted to avoid double-counting duration.
+        const samples = results
+          .filter((r) => ASLEEP_VALUES.has(r.value))
+          .map((r) => ({ start: new Date(r.startDate).getTime(), end: new Date(r.endDate).getTime() }))
+          .filter((s) => s.end > s.start) // also drops unparseable dates
+          .sort((a, b) => a.start - b.start);
+
+        // An Apple Watch writes a night as many short stages, so the wake-up
+        // day has to come from the whole sleep: taking each stage's own end
+        // would leave the ones finishing before midnight on the previous day.
+        const sleeps: { end: number; minutes: number }[] = [];
         const minutesByDate = new Map<string, number>();
-        for (const r of results) {
-          if (!ASLEEP_VALUES.has(r.value)) continue;
-          const d = toDateString(new Date(r.endDate));
-          if (d === null) continue;
-          const minutes = (new Date(r.endDate).getTime() - new Date(r.startDate).getTime()) / 60000;
-          if (minutes <= 0) continue;
+        for (const { start, end } of samples) {
+          // A day where only such early stages ended gets 0, so the sync can
+          // clear what the per-stage rule saved there.
+          minutesByDate.set(toDateString(new Date(end))!, 0);
+          const minutes = (end - start) / 60000;
+          const current = sleeps[sleeps.length - 1];
+          if (current && start - current.end <= MAX_SLEEP_GAP_MS) {
+            current.end = Math.max(current.end, end);
+            current.minutes += minutes;
+          } else {
+            sleeps.push({ end, minutes });
+          }
+        }
+        for (const { end, minutes } of sleeps) {
+          const d = toDateString(new Date(end))!;
           minutesByDate.set(d, (minutesByDate.get(d) || 0) + minutes);
         }
         resolve(Array.from(minutesByDate.entries()).map(([date, minutes]) => ({ date, value: Math.round((minutes / 60) * 10) / 10 })));
@@ -362,14 +399,23 @@ export async function fetchHealthKitData(days = 7): Promise<HealthKitDayData[]> 
   // covers midnight through now.
   startDate.setHours(0, 0, 0, 0);
 
-  const [steps, calories, heartRates, sleep, latestWt, latestBodyFat] = await Promise.all([
+  // Sleep counts toward the day it ends, but HealthKit only returns samples
+  // that *start* inside the range. Read one extra day so the oldest night
+  // keeps sleep that began before midnight, then drop the extra day: it's cut
+  // off the same way, and syncing it would overwrite a full night.
+  const sleepStartDate = new Date(startDate);
+  sleepStartDate.setDate(sleepStartDate.getDate() - 1);
+  const firstDate = toDateString(startDate)!;
+
+  const [steps, calories, heartRates, sleepWithExtraDay, latestWt, latestBodyFat] = await Promise.all([
     getSteps(startDate, endDate),
     getActiveCalories(startDate, endDate),
     getRestingHeartRate(startDate, endDate),
-    getSleepAnalysis(startDate, endDate),
+    getSleepAnalysis(sleepStartDate, endDate),
     getLatestWeight(),
     getLatestBodyFat(),
   ]);
+  const sleep = sleepWithExtraDay.filter((s) => s.date >= firstDate);
 
   // Merge all data by date — includes the weight/body-fat dates too (not
   // just steps/calories/heart-rate/sleep), otherwise a weigh-in or body-fat
@@ -395,7 +441,7 @@ export async function fetchHealthKitData(days = 7): Promise<HealthKitDayData[]> 
       steps: stepsMap.get(date) || 0,
       activeCalories: calsMap.get(date) || 0,
       restingHeartRate: hrMap.get(date) || null,
-      sleepHours: sleepMap.get(date) || null,
+      sleepHours: sleepMap.get(date) ?? null,
       weight: latestWt && latestWt.date === date ? latestWt.value : null,
       bodyFatPercent: latestBodyFat && latestBodyFat.date === date ? latestBodyFat.value : null,
     });
@@ -405,9 +451,10 @@ export async function fetchHealthKitData(days = 7): Promise<HealthKitDayData[]> 
 }
 
 export async function syncHealthKitToServer(
-  syncActivity: (data: { date: string; steps: number; activeCalories: number; restingHeartRate?: number; sleepHours?: number; source: string }) => Promise<void>,
+  syncActivity: (data: { date: string; steps: number; activeCalories: number; restingHeartRate?: number; sleepHours?: number | null; source: string }) => Promise<void>,
   syncWeight: (data: { date: string; weightLbs: number; bodyFatPercent?: number }) => Promise<void>,
   days = 7,
+  onProgress?: (done: number, total: number) => void,
 ): Promise<{ synced: number; errors: number; hasData: boolean }> {
   const data = await fetchHealthKitData(days);
   let synced = 0;
@@ -419,16 +466,23 @@ export async function syncHealthKitToServer(
   // the sync was healthy.
   const hasData = data.some((day) => day.steps > 0 || day.activeCalories > 0 || day.restingHeartRate != null || day.sleepHours != null || day.weight != null || day.bodyFatPercent != null);
 
-  for (const day of data) {
+  for (const [i, day] of data.entries()) {
+    onProgress?.(i, data.length);
     try {
-      await syncActivity({
-        date: day.date,
-        steps: day.steps,
-        activeCalories: day.activeCalories,
-        ...(day.restingHeartRate ? { restingHeartRate: day.restingHeartRate } : {}),
-        ...(day.sleepHours ? { sleepHours: day.sleepHours } : {}),
-        source: 'healthkit',
-      });
+      // The latest weigh-in or body-fat reading can be older than the synced
+      // range. No activity was read for its day, so saving this row would
+      // overwrite that day's real steps and calories with 0.
+      if (day.steps > 0 || day.activeCalories > 0 || day.restingHeartRate || day.sleepHours) {
+        await syncActivity({
+          date: day.date,
+          steps: day.steps,
+          activeCalories: day.activeCalories,
+          ...(day.restingHeartRate ? { restingHeartRate: day.restingHeartRate } : {}),
+          // Null clears the saved value; leaving it out keeps it.
+          ...(day.sleepHours !== null ? { sleepHours: day.sleepHours || null } : {}),
+          source: 'healthkit',
+        });
+      }
       synced++;
 
       // Body fat only means something attached to an actual weigh-in, so it

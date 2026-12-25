@@ -24,15 +24,15 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.brtjram.fittrackpro",
-      "buildNumber": "32",
+      "buildNumber": "33",
       "config": {
         "usesNonExemptEncryption": false
       },
       "infoPlist": {
         "NSHealthShareUsageDescription": "FitTrack Pro reads your health data to track steps, calories, and weight automatically.",
         "NSHealthUpdateUsageDescription": "FitTrack Pro can log workouts to Apple Health.",
-        "NSCameraUsageDescription": "FitTrack Pro uses your camera to photograph meals so it can estimate calories and macros.",
-        "NSPhotoLibraryUsageDescription": "FitTrack Pro lets you pick a photo of your meal from your library to estimate calories and macros.",
+        "NSCameraUsageDescription": "FitTrack Pro uses your camera to photograph meals so it can estimate calories and macros, and to take progress and profile photos.",
+        "NSPhotoLibraryUsageDescription": "FitTrack Pro lets you pick a photo of your meal from your library to estimate calories and macros, or a profile photo.",
         "UIBackgroundModes": [
           "fetch",
           "remote-notification"
@@ -77,14 +77,14 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "FitTrack Pro uses your photos to estimate calories and macros for meals you log by photo.",
-          "cameraPermission": "FitTrack Pro uses your camera to estimate calories and macros for meals you log by photo."
+          "photosPermission": "FitTrack Pro lets you pick a photo of your meal from your library to estimate calories and macros, or a profile photo.",
+          "cameraPermission": "FitTrack Pro uses your camera to photograph meals so it can estimate calories and macros, and to take progress and profile photos."
         }
       ],
       [
         "expo-camera",
         {
-          "cameraPermission": "FitTrack Pro uses your camera to photograph meals so it can estimate calories and macros."
+          "cameraPermission": "FitTrack Pro uses your camera to photograph meals so it can estimate calories and macros, and to take progress and profile photos."
         }
       ],
       "expo-font"

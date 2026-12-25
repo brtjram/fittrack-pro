@@ -4,11 +4,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronLeft } from 'lucide-react-native';
 import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
+import { AvatarEditor } from '../components/AvatarEditor';
 import { AppliedBanner } from '../components/ui';
 import * as api from '../services/api';
 import type { UserProfile } from '@fittrack/core';
 
-// Trimmed down to just the name field — everything else the old single-form
+// Trimmed down to just the photo and name — everything else the old single-form
 // profile screen used to own now lives in its own drill-in (Measurements,
 // Goal & pace, Split & schedule, Coach mode, Units), reached from the Profile
 // screen's grouped rows instead of one long form with a Save button.
@@ -55,10 +56,11 @@ export function EditProfileScreen({ navigation }: { navigation: any }) {
         <TouchableOpacity onPress={() => navigation.goBack()} style={[styles.circleBtn, { backgroundColor: colors.surface }]}>
           <ChevronLeft size={19} color={colors.ink} />
         </TouchableOpacity>
-        <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.ink, flex: 1, marginLeft: 12 }}>Edit name</Text>
+        <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.ink, flex: 1, marginLeft: 12 }}>Edit profile</Text>
       </View>
 
       <View style={{ padding: 16, gap: 14 }}>
+        <AvatarEditor colors={colors} />
         <View style={[styles.card, { backgroundColor: colors.surface }]}>
           <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 10.5, letterSpacing: 0.5, color: colors.mutedForeground, textTransform: 'uppercase', marginBottom: 8 }}>Name</Text>
           <TextInput

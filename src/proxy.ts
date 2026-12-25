@@ -6,7 +6,8 @@ import { jwtVerify } from 'jose';
 // /api/health-sync authenticates itself via an apiKey field in the request body
 // (the iOS Shortcuts app can't send custom Authorization headers), so it can't
 // go through the cookie/JWT/MCP-token checks below like other API routes.
-const publicPaths = ['/login', '/api/auth', '/api/register', '/terms', '/privacy', '/api/health-sync'];
+// /api/mcp/readonly checks its own "ftread_" tokens, which work nowhere else.
+const publicPaths = ['/login', '/api/auth', '/api/register', '/terms', '/privacy', '/api/health-sync', '/api/mcp/readonly'];
 
 export default async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;

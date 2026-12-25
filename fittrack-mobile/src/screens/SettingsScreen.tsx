@@ -3,12 +3,14 @@ import { View, Text, ScrollView, TouchableOpacity, Alert, Linking, ActivityIndic
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Pencil, User, Target, Dumbbell, Ruler, Heart, Bell, Flame, Download,
-  ExternalLink, LogOut, ChevronLeft, Sparkles,
+  ExternalLink, LogOut, ChevronLeft, Sparkles, Bot,
 } from 'lucide-react-native';
 import Constants from 'expo-constants';
 import { useTheme } from '../theme/useTheme';
 import { useAuth } from '../hooks/useAuth';
+import { useAvatar } from '../hooks/useAvatar';
 import { Fonts } from '../theme/fonts';
+import { Avatar } from '../components/Avatar';
 import { SectionLabel, ListGroup, ListRow } from '../components/ui';
 import * as api from '../services/api';
 import { getHealthKitStatus } from '../services/healthkit';
@@ -45,16 +47,11 @@ function trendLabel(rate: number | null): string {
   return `Recent trend: ${rounded > 0 ? '+' : ''}${rounded.toFixed(1)} lb/week`;
 }
 
-function initials(name?: string | null): string {
-  if (!name) return '·';
-  const parts = name.trim().split(/\s+/);
-  return ((parts[0]?.[0] ?? '') + (parts[1]?.[0] ?? '')).toUpperCase() || parts[0]?.slice(0, 2).toUpperCase() || '·';
-}
-
 export function SettingsScreen({ navigation }: { navigation: any }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { user, logout } = useAuth();
+  const { refresh: refreshAvatar } = useAvatar();
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<UserProfile | undefined>();
   const [weights, setWeights] = useState<WeightEntry[]>([]);
@@ -84,9 +81,9 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    const unsub = navigation.addListener('focus', load);
+    const unsub = navigation.addListener('focus', () => { load(); refreshAvatar(); });
     return unsub;
-  }, [navigation, load]);
+  }, [navigation, load, refreshAvatar]);
 
   // Recomputed from fresh data so a stale screen or second tap can't apply a
   // change twice or overwrite a plan that was edited elsewhere.
@@ -157,9 +154,14 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
 
       {/* Header */}
       <View style={[styles.header, { paddingTop: 4 }]}>
-        <View style={[styles.avatar, { backgroundColor: colors.surfaceInset }]}>
-          <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 18, color: colors.mutedStrong }}>{initials(user?.name)}</Text>
-        </View>
+        <TouchableOpacity
+          onPress={() => navigation.navigate('EditProfile')}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Change profile photo"
+        >
+          <Avatar colors={colors} size={56} />
+        </TouchableOpacity>
         <View style={{ flex: 1 }}>
           <Text style={{ fontFamily: Fonts.serif, fontSize: 24, color: colors.ink }}>{user?.name || 'Athlete'}</Text>
           <Text style={{ fontFamily: Fonts.sans, fontSize: 11.5, color: colors.mutedForeground, marginTop: 4 }}>{user?.email}</Text>
@@ -253,6 +255,8 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
           subtitle={challenge?.isActive ? `Week ${challenge.currentWeek}` : 'Not started'}
           onPress={() => navigation.navigate('TransformationChallenge')}
         />
+        <ListRow colors={colors} icon={<Bot size={17} color={colors.mutedStrong} />} title="AI access" subtitle="Let your AI assistant read your data"
+          onPress={() => navigation.navigate('AIAccess')} />
         <ListRow colors={colors} icon={<Download size={17} color={colors.mutedStrong} />} title="Export my data" isLast
           onPress={() => navigation.navigate('ExportData')} />
       </ListGroup>
@@ -293,7 +297,6 @@ function Pill({ colors, label, progress }: { colors: any; label: string; progres
 const styles = StyleSheet.create({
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   header: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingTop: 62, paddingHorizontal: 24 },
-  avatar: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center' },
   editBtn: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   planCard: { marginHorizontal: 16, marginTop: 24, borderRadius: 18, padding: 19 },
   pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 14 },

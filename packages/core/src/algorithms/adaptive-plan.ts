@@ -2,7 +2,7 @@ import type { UserProfile, MacroTargets, WeightEntry } from '../types';
 import { calculateBMR, calculateTDEE, calculateMacroTargets } from './macro-calculator';
 
 const DAY_MS = 86400000;
-const KCAL_PER_LB = 3500;
+export const KCAL_PER_LB = 3500;
 
 // Trend window: long enough to smooth water weight, short enough that a recent
 // stall isn't hidden by older progress.

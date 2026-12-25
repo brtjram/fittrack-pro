@@ -12,12 +12,14 @@ import { WorkoutsScreen } from '../screens/WorkoutsScreen';
 import { WorkoutSessionScreen } from '../screens/WorkoutSessionScreen';
 import { WorkoutSummaryScreen } from '../screens/WorkoutSummaryScreen';
 import { NutritionScreen } from '../screens/NutritionScreen';
+import { FoodSearchScreen } from '../screens/FoodSearchScreen';
 import { LogFoodScreen } from '../screens/LogFoodScreen';
 import { AIFoodReviewScreen } from '../screens/AIFoodReviewScreen';
 import { WeighInScreen } from '../screens/WeighInScreen';
 import { ProgressPhotoScreen } from '../screens/ProgressPhotoScreen';
 import { AnalyticsScreen } from '../screens/AnalyticsScreen';
 import { StrengthDetailScreen } from '../screens/StrengthDetailScreen';
+import { HabitDetailScreen } from '../screens/HabitDetailScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { EditProfileScreen } from '../screens/EditProfileScreen';
 import { AppleHealthScreen } from '../screens/AppleHealthScreen';
@@ -30,6 +32,7 @@ import { SplitScheduleScreen } from '../screens/SplitScheduleScreen';
 import { UnitsScreen } from '../screens/UnitsScreen';
 import { CoachModeScreen } from '../screens/CoachModeScreen';
 import { ExportDataScreen } from '../screens/ExportDataScreen';
+import { AIAccessScreen } from '../screens/AIAccessScreen';
 
 const Tab = createBottomTabNavigator();
 const RootStack = createNativeStackNavigator();
@@ -64,6 +67,7 @@ function ProgressStackNavigator() {
     <ProgressStack.Navigator screenOptions={noHeader(colors)}>
       <ProgressStack.Screen name="ProgressOverview" component={AnalyticsScreen} options={{ headerShown: false }} />
       <ProgressStack.Screen name="StrengthDetail" component={StrengthDetailScreen} options={{ headerShown: false }} />
+      <ProgressStack.Screen name="HabitDetail" component={HabitDetailScreen} options={{ headerShown: false }} />
     </ProgressStack.Navigator>
   );
 }
@@ -83,22 +87,22 @@ function ProfileStackNavigator() {
       <ProfileStack.Screen name="Units" component={UnitsScreen} options={{ headerShown: false }} />
       <ProfileStack.Screen name="CoachMode" component={CoachModeScreen} options={{ headerShown: false }} />
       <ProfileStack.Screen name="ExportData" component={ExportDataScreen} options={{ headerShown: false }} />
+      <ProfileStack.Screen name="AIAccess" component={AIAccessScreen} options={{ headerShown: false }} />
     </ProfileStack.Navigator>
   );
 }
 
-// The "＋ Log" tab has no screen of its own — pressing it opens the root-level
-// LogFood modal instead of navigating within the tab bar. This placeholder is
-// never actually shown; RN Navigation requires every Tab.Screen to have one.
+// The "＋ Log" tab has no screen of its own — pressing it pushes the root-level
+// LogFood page over the tab bar, so the camera only runs while that page is
+// open. This placeholder is never actually shown; RN Navigation requires every
+// Tab.Screen to have one.
 function LogPlaceholder() {
   return <View />;
 }
 
-// One modal entry for the whole "add food" task — capture (photo/describe/
-// barcode) then confirm — rather than two separately-modal screens stacked
-// on top of each other. AIFoodReview is a plain push within this stack, so
-// going from capture to confirm reads as one continuous sheet, not a modal
-// popping up on top of another modal.
+// One root entry for the whole "add food" task: capture (photo/describe/
+// barcode), then confirm as a push within this stack. Back from confirm
+// returns to capture; back from capture leaves the flow.
 function LogFoodStackNavigator() {
   return (
     <LogFoodStack.Navigator screenOptions={{ headerShown: false }}>
@@ -203,10 +207,11 @@ function MainTabs() {
         options={{
           tabBarIcon: ({ color, focused }) => <TrendingUp size={21} color={color} strokeWidth={focused ? 2.2 : 2} />,
           tabBarLabel: ({ color, focused }) => <TabLabel label="Progress" color={color} focused={focused} />,
-          // StrengthDetail (pushed on top within this stack) is a lightweight
-          // scrollable drill-in with its own back chevron, not a full-immersion
-          // flow like Train's WorkoutSession — the tab bar stays visible under
-          // it, same as every other browsing-depth screen in the app.
+          // StrengthDetail and HabitDetail (pushed on top within this stack)
+          // are lightweight scrollable drill-ins with their own back chevron,
+          // not a full-immersion flow like Train's WorkoutSession — the tab
+          // bar stays visible under them, same as every other browsing-depth
+          // screen in the app.
         }}
       />
     </Tab.Navigator>
@@ -214,8 +219,9 @@ function MainTabs() {
 }
 
 // Profile lives behind the avatar in Today's header, not as a tab. Coach,
-// food capture, weigh-in and progress-photo capture are all pushed on the
-// root stack, so they can render full-screen over the tab bar (Coach was a
+// food search, food capture, weigh-in and progress-photo capture are all
+// ordinary pages pushed on the root stack (no modal/sheet presentation), so
+// they render full-screen over the tab bar and go back like any page (Coach was a
 // tab until user testing showed Progress — the one that replaced it in the
 // bar — was getting missed as a Home-screen card; Coach is a "dip in with a
 // question" screen rather than a several-times-a-day one, so it gives up
@@ -224,10 +230,11 @@ export function AppNavigator() {
   return (
     <RootStack.Navigator screenOptions={{ headerShown: false }}>
       <RootStack.Screen name="MainTabs" component={MainTabs} />
-      <RootStack.Screen name="LogFood" component={LogFoodStackNavigator} options={{ presentation: 'modal' }} />
+      <RootStack.Screen name="LogFood" component={LogFoodStackNavigator} />
+      <RootStack.Screen name="FoodSearch" component={FoodSearchScreen} />
       <RootStack.Screen name="Coach" component={ChatScreen} />
-      <RootStack.Screen name="WeighIn" component={WeighInScreen} options={{ presentation: 'modal' }} />
-      <RootStack.Screen name="ProgressPhotoCapture" component={ProgressPhotoScreen} options={{ presentation: 'modal' }} />
+      <RootStack.Screen name="WeighIn" component={WeighInScreen} />
+      <RootStack.Screen name="ProgressPhotoCapture" component={ProgressPhotoScreen} />
       <RootStack.Screen name="Profile" component={ProfileStackNavigator} />
     </RootStack.Navigator>
   );
