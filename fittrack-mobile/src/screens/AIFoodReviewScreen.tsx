@@ -77,8 +77,9 @@ export function AIFoodReviewScreen({ route, navigation }: { route: any; navigati
         calories: item.calories, protein: item.protein, carbs: item.carbs, fat: item.fat,
       })));
       // 'MainTabs' lives on the root stack, one level up from this screen's
-      // own LogFood stack (capture + review share a single modal entry now).
-      navigation.getParent()?.navigate('MainTabs');
+      // own LogFood stack. popTo, not navigate: in React Navigation 7 navigate
+      // pushes a second MainTabs and leaves the capture page underneath it.
+      navigation.getParent()?.popTo('MainTabs');
     } finally {
       setSaving(false);
     }

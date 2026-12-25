@@ -53,7 +53,7 @@ jest.mock('expo-secure-store', () => {
   };
 });
 
-import { fetchHealthKitData, syncHealthKitToServer } from '../healthkit';
+import { fetchHealthKitData, syncHealthKitToServer, RESYNC_DAYS } from '../healthkit';
 
 function localMidnight(daysAgo: number): Date {
   const d = new Date();
@@ -201,6 +201,166 @@ describe('fetchHealthKitData — sleep', () => {
 
     const result = await fetchHealthKitData(7);
     expect(result.find((d) => d.date === day)!.sleepHours).toBeCloseTo(3, 1);
+  });
+});
+
+describe('sleep across midnight', () => {
+  const at = (daysAgo: number, hour: number, minute = 0) => {
+    const d = localMidnight(daysAgo);
+    d.setHours(hour, minute);
+    return d.toISOString();
+  };
+  const dateAgo = (daysAgo: number) => localDateString(localMidnight(daysAgo));
+  const stage = (startDate: string, endDate: string, value = 'CORE') => ({ startDate, endDate, value });
+  const serve = (samples: ReturnType<typeof stage>[]) =>
+    mockHealthKit.getSleepSamples.mockImplementation((_o, cb) => cb(null, samples));
+  const sleepByDate = async () =>
+    Object.fromEntries((await fetchHealthKitData(7)).map((d) => [d.date, d.sleepHours]));
+  // 10pm-6am in stages, two of which finish before midnight. 7.5 hours asleep.
+  const watchNight = (wakeDaysAgo: number) => [
+    stage(at(wakeDaysAgo + 1, 22), at(wakeDaysAgo + 1, 23)),
+    stage(at(wakeDaysAgo + 1, 23), at(wakeDaysAgo + 1, 23, 45), 'DEEP'),
+    stage(at(wakeDaysAgo + 1, 23, 45), at(wakeDaysAgo, 0, 15), 'AWAKE'),
+    stage(at(wakeDaysAgo, 0, 15), at(wakeDaysAgo, 3), 'REM'),
+    stage(at(wakeDaysAgo, 3), at(wakeDaysAgo, 6)),
+  ];
+
+  it('counts every stage toward the wake-up day, on consecutive nights', async () => {
+    serve([...watchNight(3), ...watchNight(2)]);
+    expect(await sleepByDate()).toEqual({ [dateAgo(4)]: 0, [dateAgo(3)]: 7.5, [dateAgo(2)]: 7.5 });
+  });
+
+  it('does not depend on the order samples arrive in', async () => {
+    serve(watchNight(2).reverse());
+    expect((await sleepByDate())[dateAgo(2)]).toBe(7.5);
+  });
+
+  it('a sleep that starts after, or ends before, midnight stays on its day', async () => {
+    serve([stage(at(3, 1), at(3, 8)), stage(at(2, 14), at(2, 22))]);
+    expect(await sleepByDate()).toEqual({ [dateAgo(3)]: 7, [dateAgo(2)]: 8 });
+  });
+
+  it('an afternoon nap counts toward its own day, not the night after it', async () => {
+    serve([...watchNight(3), stage(at(3, 14), at(3, 15)), ...watchNight(2)]);
+    const days = await sleepByDate();
+    expect(days[dateAgo(3)]).toBe(8.5);
+    expect(days[dateAgo(2)]).toBe(7.5);
+  });
+
+  it('a break of 3 hours is the same sleep; a longer one starts another', async () => {
+    serve([stage(at(3, 21), at(3, 23)), stage(at(2, 2), at(2, 6))]);
+    expect(await sleepByDate()).toEqual({ [dateAgo(3)]: 0, [dateAgo(2)]: 6 });
+    serve([stage(at(3, 21), at(3, 23)), stage(at(2, 2, 1), at(2, 6, 1))]);
+    expect(await sleepByDate()).toEqual({ [dateAgo(3)]: 2, [dateAgo(2)]: 4 });
+  });
+
+  it('clears early stages saved on a day without its own sleep, but not a day Health has no sleep for', async () => {
+    serve(watchNight(2));
+    mockHealthKit.getDailyStepCountSamples.mockImplementation((_o, cb) =>
+      cb(null, [5, 3, 2].map((n) => ({ startDate: localMidnight(n).toISOString(), value: 5000 }))),
+    );
+    const syncActivity = jest.fn().mockResolvedValue(undefined);
+    await syncHealthKitToServer(syncActivity, jest.fn(), 7);
+
+    const sent = Object.fromEntries(syncActivity.mock.calls.map(([d]) => [d.date, d.sleepHours]));
+    expect(sent).toEqual({ [dateAgo(5)]: undefined, [dateAgo(3)]: null, [dateAgo(2)]: 7.5 });
+  });
+
+  it('does not save a zero-activity row just to clear sleep', async () => {
+    serve(watchNight(2));
+    const syncActivity = jest.fn().mockResolvedValue(undefined);
+    await syncHealthKitToServer(syncActivity, jest.fn(), 7);
+    expect(syncActivity.mock.calls.map(([d]) => d.date)).toEqual([dateAgo(2)]);
+  });
+});
+
+describe('sync window', () => {
+  const startOf = (fn: jest.Mock) => new Date(fn.mock.calls[0][0].startDate).getTime();
+
+  it.each([[undefined, 7], [RESYNC_DAYS, 60]])('days=%p reads %i days from local midnight, plus one for sleep', async (days, expected) => {
+    await syncHealthKitToServer(jest.fn(), jest.fn(), days);
+    for (const fn of [mockHealthKit.getDailyStepCountSamples, mockHealthKit.getActiveEnergyBurned, mockHealthKit.getHeartRateSamples]) {
+      expect(startOf(fn)).toBe(localMidnight(expected as number).getTime());
+    }
+    expect(startOf(mockHealthKit.getSleepSamples)).toBe(localMidnight((expected as number) + 1).getTime());
+  });
+
+  it('a re-sync saves every day, reports progress, and carries on past a failed day', async () => {
+    mockHealthKit.getDailyStepCountSamples.mockImplementation((_o, cb) =>
+      cb(null, Array.from({ length: 61 }, (_, n) => ({ startDate: localMidnight(n).toISOString(), value: 5000 }))),
+    );
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const failing = localDateString(localMidnight(30));
+    const syncActivity = jest.fn(async (d: { date: string }) => { if (d.date === failing) throw new Error('offline'); });
+    const onProgress = jest.fn();
+
+    const result = await syncHealthKitToServer(syncActivity, jest.fn(), RESYNC_DAYS, onProgress);
+    warn.mockRestore();
+
+    expect(syncActivity).toHaveBeenCalledTimes(61);
+    expect(syncActivity.mock.calls[0][0].date).toBe(localDateString(localMidnight(60)));
+    expect(result).toEqual({ synced: 60, errors: 1, hasData: true });
+    expect(onProgress.mock.calls).toEqual(Array.from({ length: 61 }, (_, i) => [i, 61]));
+  });
+});
+
+describe('oldest day of the range', () => {
+  const at = (daysAgo: number, hour: number) => {
+    const d = localMidnight(daysAgo);
+    d.setHours(hour);
+    return d.toISOString();
+  };
+  const dateAgo = (daysAgo: number) => localDateString(localMidnight(daysAgo));
+  // Asleep 10pm-6am, waking `daysAgo` days ago.
+  const night = (daysAgo: number) => ({ startDate: at(daysAgo + 1, 22), endDate: at(daysAgo, 6), value: 'ASLEEP' });
+  const hoursOf = (s: { startDate: string; endDate: string }) =>
+    Math.round((Date.parse(s.endDate) - Date.parse(s.startDate)) / 360000) / 10;
+  // Same rule as the native query (HKQueryOptionStrictStartDate): only samples
+  // that *start* inside the requested range come back.
+  const serveSleep = (samples: { startDate: string; endDate: string; value: string }[]) =>
+    mockHealthKit.getSleepSamples.mockImplementation((o, cb) =>
+      cb(null, samples.filter((s) => s.startDate >= o.startDate && s.startDate < o.endDate)),
+    );
+
+  it.each([1, 7, 30])('%i-day range: the oldest night is complete, and earlier days are dropped', async (days) => {
+    // A nap on the extra day: read, but not that day's full sleep.
+    const nap = { startDate: at(days + 1, 13), endDate: at(days + 1, 14), value: 'ASLEEP' };
+    serveSleep([night(days + 1), nap, night(days), night(days - 1)]);
+
+    const result = await fetchHealthKitData(days);
+
+    expect(result.map((d) => [d.date, d.sleepHours])).toEqual([
+      [dateAgo(days), hoursOf(night(days))],
+      [dateAgo(days - 1), hoursOf(night(days - 1))],
+    ]);
+  });
+
+  it('never re-saves a night shorter as it ages out of the range', async () => {
+    // Two parts, so a cut-off read would still return (and save) the second.
+    const beforeWaking = { startDate: at(8, 22), endDate: at(7, 3), value: 'ASLEEP' };
+    const afterWaking = { startDate: at(7, 4), endDate: at(7, 7), value: 'ASLEEP' };
+    serveSleep([beforeWaking, afterWaking]);
+    const saved: (number | null | undefined)[] = [];
+    const syncActivity = async (d: { sleepHours?: number | null }) => { saved.push(d.sleepHours); };
+
+    for (const days of [8, 7, 6]) await syncHealthKitToServer(syncActivity, jest.fn(), days);
+
+    // In range twice, saved in full both times; then out of range, untouched.
+    const full = Math.round((hoursOf(beforeWaking) + hoursOf(afterWaking)) * 10) / 10;
+    expect(saved).toEqual([full, full]);
+  });
+
+  it('a weigh-in older than the range syncs without zeroing that day\'s activity', async () => {
+    mockHealthKit.getLatestWeight.mockImplementation((_o, cb) =>
+      cb(null, { value: 259.6, startDate: at(20, 8) }),
+    );
+    const syncActivity = jest.fn().mockResolvedValue(undefined);
+    const syncWeight = jest.fn().mockResolvedValue(undefined);
+
+    await syncHealthKitToServer(syncActivity, syncWeight, 7);
+
+    expect(syncActivity).not.toHaveBeenCalled();
+    expect(syncWeight).toHaveBeenCalledWith({ date: dateAgo(20), weightLbs: 259.6 });
   });
 });
 

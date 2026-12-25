@@ -33,10 +33,11 @@ export function LogFoodScreen({ navigation, route }: { navigation: any; route: a
   // A fixed starting point, not a clock-based guess — always opens on
   // Breakfast regardless of what time it is, and the pill row right above
   // lets you change it before you ever hit capture/analyze/log. A caller
-  // (e.g. the Food tab's "scan/snap" fallback) can override the starting
-  // meal via route params so it opens already matching the meal you were
-  // searching for.
+  // (the Food tab's per-meal "+", or food search's "scan/snap" tile) can
+  // override the starting meal via route params, and the day to log to.
+  // Without a date (the Log tab) food goes to today.
   const initialMeal = route?.params?.meal as MealType | undefined;
+  const logDate = route?.params?.date as string | undefined;
   const [meal, setMeal] = useState<MealType>(initialMeal ?? 'breakfast');
   const [recentFoods, setRecentFoods] = useState<FoodItem[]>([]);
   const [loadingRecents, setLoadingRecents] = useState(true);
@@ -98,7 +99,7 @@ export function LogFoodScreen({ navigation, route }: { navigation: any; route: a
     }, 400);
   }, [query, searchOpen, recentFoods]);
 
-  // Ask for camera access as soon as the sheet opens so the viewfinder is
+  // Ask for camera access as soon as the page opens so the viewfinder is
   // live by the time the user looks at the screen — mirrors the pattern in
   // AppleHealthScreen's requestHealthKitPermissions (ask once, handle denial
   // gracefully rather than blocking the rest of the screen).
@@ -176,7 +177,7 @@ export function LogFoodScreen({ navigation, route }: { navigation: any; route: a
       navigation.navigate('AIFoodReview', {
         photoUri,
         meal,
-        date: toDateString(),
+        date: logDate ?? toDateString(),
         items: data.items,
         notes: data.notes ?? null,
       });
@@ -186,7 +187,7 @@ export function LogFoodScreen({ navigation, route }: { navigation: any; route: a
     } finally {
       setAnalyzing(false);
     }
-  }, [photoBase64, photoUri, description, meal, navigation, resetPhoto]);
+  }, [photoBase64, photoUri, description, meal, logDate, navigation, resetPhoto]);
 
   const analyzeDescription = useCallback(async () => {
     const trimmed = describeText.trim();
@@ -198,7 +199,7 @@ export function LogFoodScreen({ navigation, route }: { navigation: any; route: a
       navigation.navigate('AIFoodReview', {
         photoUri: null,
         meal,
-        date: toDateString(),
+        date: logDate ?? toDateString(),
         items: data.items,
         notes: data.notes ?? null,
       });
@@ -208,12 +209,12 @@ export function LogFoodScreen({ navigation, route }: { navigation: any; route: a
     } finally {
       setDescribing(false);
     }
-  }, [describeText, meal, navigation, closeDescribe]);
+  }, [describeText, meal, logDate, navigation, closeDescribe]);
 
   const logFoodItem = useCallback(async (food: FoodItem) => {
     const factor = food.servingSizeG / 100;
     await api.addFoodLogEntry({
-      date: toDateString(),
+      date: logDate ?? toDateString(),
       foodItemId: food.id,
       foodName: food.name,
       servings: 1,
@@ -225,7 +226,7 @@ export function LogFoodScreen({ navigation, route }: { navigation: any; route: a
       fat: food.fatPer100g * factor,
     });
     navigation.goBack();
-  }, [meal, navigation]);
+  }, [meal, logDate, navigation]);
 
   const handleBarcodeScanned = useCallback(async (result: { data: string }) => {
     if (scanLockRef.current) return;
@@ -244,7 +245,7 @@ export function LogFoodScreen({ navigation, route }: { navigation: any; route: a
         navigation.navigate('AIFoodReview', {
           photoUri: null,
           meal,
-          date: toDateString(),
+          date: logDate ?? toDateString(),
           items: [{
             name: food.name,
             servingDescription: food.servingLabel,
@@ -267,7 +268,7 @@ export function LogFoodScreen({ navigation, route }: { navigation: any; route: a
       setLookingUpBarcode(false);
       scanLockRef.current = false;
     }
-  }, [meal, navigation, closeBarcode]);
+  }, [meal, logDate, navigation, closeBarcode]);
 
   const showPlainHeader = !!photoUri || describeMode || searchOpen;
 
@@ -575,6 +576,17 @@ export function LogFoodScreen({ navigation, route }: { navigation: any; route: a
                   Or type it — "200g chicken, 1 cup rice"
                 </Text>
               </TouchableOpacity>
+              {/* Manual search. Replaces this page on the root stack (as the
+                  search page's camera tile does in reverse), so adding a food
+                  or going back returns to the tabs, not to the camera. */}
+              <TouchableOpacity
+                onPress={() => navigation.getParent()?.replace('FoodSearch', { meal, date: logDate ?? toDateString() })}
+                style={styles.footerSearchLink}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+              >
+                <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13, color: colors.signal }}>Search foods instead</Text>
+              </TouchableOpacity>
             </View>
           )}
         </View>
@@ -615,4 +627,5 @@ const styles = StyleSheet.create({
   },
   cameraFooter: { flex: 0, borderTopWidth: 1, paddingHorizontal: 20, paddingTop: 14 },
   footerSearchRow: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 13, paddingHorizontal: 15, paddingVertical: 13 },
+  footerSearchLink: { alignItems: 'center', paddingTop: 14, paddingBottom: 6 },
 });

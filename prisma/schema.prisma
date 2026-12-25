@@ -32,6 +32,8 @@ model User {
   coachMemories           CoachMemory[]
   apiTokens               ApiToken[]
   progressPhotos          ProgressPhoto[]
+  avatar                  Avatar?
+  mcpReadToken            McpReadToken?
 }
 
 model Account {
@@ -210,6 +212,18 @@ model ProgressPhoto {
   @@unique([userId, date, angle])
 }
 
+// Profile picture. Its own table rather than a User column: sign-in reads every
+// User column, so a deploy that ran ahead of the migration would break login
+// instead of just avatars. (User.image is the Google account's picture URL.)
+model Avatar {
+  userId       String   @id
+  version      String // new for every upload; clients use it to bust their cache
+  blobPathname String
+  createdAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
 model DailyActivity {
   id              String   @id @default(cuid())
   userId          String
@@ -284,6 +298,18 @@ model ApiToken {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+// The token for the read-only MCP server (/api/mcp/readonly), one per user. Its
+// own table because ApiToken rows work on every API route, writes included.
+model McpReadToken {
+  userId     String    @id
+  tokenHash  String    @unique // SHA-256; the token itself is shown once and never stored
+  timezone   String    @default("UTC") // the phone's when created, so "today" is the user's day
+  lastUsedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model NotificationPreferences {

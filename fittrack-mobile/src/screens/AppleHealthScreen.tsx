@@ -1,27 +1,32 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, Switch, Alert, ActivityIndicator, Platform, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ChevronLeft, Heart, RefreshCw, CircleCheckBig, Footprints, Flame, Activity, Scale, Dumbbell, Utensils, Lock, TriangleAlert, Percent, Moon } from 'lucide-react-native';
+import { ChevronLeft, Heart, RefreshCw, CircleCheckBig, Footprints, Flame, Activity, Scale, Dumbbell, Utensils, Lock, TriangleAlert, Percent, Moon, History } from 'lucide-react-native';
 import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
 import { SectionLabel, ListGroup, ListRow } from '../components/ui';
-import { getHealthKitStatus, setHealthKitEnabled, requestHealthKitPermissions, syncHealthKitToServer, type HealthKitStatus } from '../services/healthkit';
+import { getHealthKitStatus, setHealthKitEnabled, requestHealthKitPermissions, syncHealthKitToServer, RESYNC_DAYS, type HealthKitStatus } from '../services/healthkit';
 import * as api from '../services/api';
-import { resolveLatestBodyFat } from '@fittrack/core';
+import { resolveLatestBodyFat, shiftDate, toDateString } from '@fittrack/core';
 import type { DailyActivity } from '@fittrack/core';
 
 export function AppleHealthScreen({ navigation }: { navigation: any }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const [status, setStatus] = useState<HealthKitStatus>({ available: false, enabled: false, lastSync: null });
-  const [syncing, setSyncing] = useState(false);
+  // Days covered by the sync in progress; null when idle.
+  const [syncingDays, setSyncingDays] = useState<number | null>(null);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const syncing = syncingDays !== null;
+  const resyncing = syncingDays === RESYNC_DAYS;
   const [loading, setLoading] = useState(true);
   const [latest, setLatest] = useState<{ steps: number | null; activeCalories: number | null; restingHeartRate: number | null; sleepHours: number | null; weight: number | null; bodyFatPercent: number | null }>({
     steps: null, activeCalories: null, restingHeartRate: null, sleepHours: null, weight: null, bodyFatPercent: null,
   });
   const [daysSynced, setDaysSynced] = useState(0);
   const [history, setHistory] = useState<DailyActivity[]>([]);
-  const [noDataWarning, setNoDataWarning] = useState(false);
+  // Range of the last sync if Health returned nothing for it.
+  const [noDataDays, setNoDataDays] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -80,8 +85,8 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
     }
   };
 
-  const handleSync = async () => {
-    setSyncing(true);
+  const runSync = async (days: number) => {
+    setSyncingDays(days);
     try {
       // Re-requesting is a no-op for types already granted and silent for
       // types already denied — but it's what actually surfaces the iOS
@@ -91,14 +96,54 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
       // original toggle-on, so a new type would silently return empty
       // results forever instead of ever getting asked about.
       await requestHealthKitPermissions();
-      const result = await syncHealthKitToServer(api.saveDailyActivity, api.addWeightEntry, 7);
-      setNoDataWarning(!result.hasData);
+      const result = await syncHealthKitToServer(
+        api.saveDailyActivity, api.addWeightEntry, days,
+        days === RESYNC_DAYS ? (done, total) => setProgress({ done, total }) : undefined,
+      );
+      setNoDataDays(result.hasData ? null : days);
       await load();
+      if (days === RESYNC_DAYS && result.hasData) {
+        if (result.errors > 0) {
+          Alert.alert('Re-sync Incomplete', `${result.errors === 1 ? '1 day' : `${result.errors} days`} could not be fully saved. Check your connection and re-sync again.`);
+        } else {
+          Alert.alert('Re-sync Complete', `The last ${RESYNC_DAYS} days are up to date with Health.`);
+        }
+      }
     } catch {
       Alert.alert('Sync Failed', 'Could not sync HealthKit data. Please try again.');
     } finally {
-      setSyncing(false);
+      setSyncingDays(null);
+      setProgress(null);
     }
+  };
+
+  const handleSync = () => runSync(7);
+
+  const handleResync = async () => {
+    setSyncingDays(RESYNC_DAYS); // Also blocks both buttons while checking.
+    let manualDays: number;
+    try {
+      const today = toDateString();
+      const saved = await api.getDailyActivitiesByDateRange(shiftDate(today, -RESYNC_DAYS), today);
+      manualDays = saved.filter((a) => a.source !== 'healthkit').length;
+    } catch {
+      setSyncingDays(null);
+      Alert.alert('Re-sync Failed', 'Could not check for manual entries, so nothing was changed. Please try again.');
+      return;
+    }
+    if (manualDays === 0) {
+      await runSync(RESYNC_DAYS);
+      return;
+    }
+    setSyncingDays(null);
+    Alert.alert(
+      'Replace manual entries?',
+      `${manualDays === 1 ? '1 day was' : `${manualDays} days were`} entered by hand in the last ${RESYNC_DAYS} days. Where Health has data for the same day, it replaces your steps, active calories, heart rate and sleep. This can't be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Re-sync', style: 'destructive', onPress: () => { runSync(RESYNC_DAYS); } },
+      ],
+    );
   };
 
   const notBuilt = () => Alert.alert('Writing to Health', 'Not available yet — coming in a future update.');
@@ -156,8 +201,8 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
             {status.enabled && (
               <View style={styles.syncRow}>
                 <TouchableOpacity onPress={handleSync} disabled={syncing} style={[styles.syncBtn, { backgroundColor: 'rgba(201,232,74,0.13)' }]}>
-                  {syncing ? <ActivityIndicator size="small" color={colors.progress} /> : <RefreshCw size={14} color={colors.progress} strokeWidth={2.4} />}
-                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12.5, color: colors.progress }}>{syncing ? 'Syncing…' : 'Sync now'}</Text>
+                  {syncing && !resyncing ? <ActivityIndicator size="small" color={colors.progress} /> : <RefreshCw size={14} color={colors.progress} strokeWidth={2.4} />}
+                  <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12.5, color: colors.progress }}>{syncing && !resyncing ? 'Syncing…' : 'Sync now'}</Text>
                 </TouchableOpacity>
                 <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
                   <CircleCheckBig size={14} color={colors.progress} />
@@ -165,14 +210,28 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
                 </View>
               </View>
             )}
+            {status.enabled && (
+              <TouchableOpacity
+                onPress={handleResync}
+                disabled={syncing}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: syncing, busy: resyncing }}
+                style={[styles.syncBtn, styles.resyncBtn, { backgroundColor: colors.surfaceInset, opacity: syncing && !resyncing ? 0.5 : 1 }]}
+              >
+                {resyncing ? <ActivityIndicator size="small" color={colors.ink} /> : <History size={14} color={colors.ink} strokeWidth={2.4} />}
+                <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 12.5, color: colors.ink }}>
+                  {!resyncing ? `Re-sync last ${RESYNC_DAYS} days` : progress ? `Saving day ${progress.done + 1} of ${progress.total}…` : 'Reading Health…'}
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
         )}
 
-        {noDataWarning && (
+        {noDataDays !== null && (
           <View style={[styles.warningCard, { backgroundColor: 'rgba(228,87,76,0.1)' }]}>
             <TriangleAlert size={15} color={colors.danger2} style={{ marginTop: 1 }} />
             <Text style={{ flex: 1, fontFamily: Fonts.sans, fontSize: 11.5, lineHeight: 18, color: colors.ink }}>
-              Health returned no steps, calories, or heart rate for the last 7 days. iOS grants each data
+              Health returned no steps, calories, or heart rate for the last {noDataDays} days. iOS grants each data
               type separately — check Settings → Privacy & Security → Health → FitTrack Pro and make sure Steps,
               Active Energy, and Heart Rate are all turned on.
             </Text>
@@ -258,6 +317,7 @@ const styles = StyleSheet.create({
   card: { borderRadius: 18, padding: 18 },
   syncRow: { flexDirection: 'row', alignItems: 'center', gap: 10, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.06)', marginTop: 15, paddingTop: 15 },
   syncBtn: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 11 },
+  resyncBtn: { justifyContent: 'center', marginTop: 10 },
   sectionHeaderRow: { marginTop: 8, marginBottom: 4 },
   privacyCard: { flexDirection: 'row', gap: 12, borderRadius: 16, padding: 16, marginTop: 8 },
   warningCard: { flexDirection: 'row', gap: 12, borderRadius: 16, padding: 16 },

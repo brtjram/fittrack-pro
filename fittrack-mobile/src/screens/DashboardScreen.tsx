@@ -8,14 +8,18 @@ import { useFocusEffect } from '@react-navigation/native';
 import { ArrowRight, Sparkles, Settings, TrendingUp, ChevronRight } from 'lucide-react-native';
 import { useTheme } from '../theme/useTheme';
 import { useAuth } from '../hooks/useAuth';
+import { useAvatar } from '../hooks/useAvatar';
 import { Fonts } from '../theme/fonts';
+import { Avatar } from '../components/Avatar';
 import { Ring, Sparkline, SectionLabel, CoachBubble } from '../components/ui';
 import { HeroVisual } from '../components/HeroVisual';
+import { CalorieDeficitCard } from '../components/CalorieDeficitCard';
 import * as api from '../services/api';
+import { getLastHealthSyncDate } from '../services/healthkit';
 import { calculateMacroTargets } from '@fittrack/core/src/algorithms/macro-calculator';
 import { analyzeActivity, shouldSuggestRestDay } from '@fittrack/core/src/algorithms/activity-analyzer';
-import { calculateAdaptiveAdjustment, roundTo, weeklyRate } from '@fittrack/core';
-import type { WorkoutSession, WeightEntry, DailyActivity } from '@fittrack/core';
+import { calculateAdaptiveAdjustment, roundTo, shiftDate, weeklyRate } from '@fittrack/core';
+import type { WorkoutSession, WeightEntry, DailyActivity, FoodLogEntry, UserProfile } from '@fittrack/core';
 
 // Mirrors the day-count baked into each split's label elsewhere (Settings'
 // SPLIT_LABEL, workout-generator's getWorkoutSplitDescription) — used only
@@ -39,16 +43,11 @@ function toDateString(d?: Date): string {
   return `${year}-${month}-${day}`;
 }
 
-function initials(name?: string | null): string {
-  if (!name) return '·';
-  const parts = name.trim().split(/\s+/);
-  return ((parts[0]?.[0] ?? '') + (parts[1]?.[0] ?? '')).toUpperCase() || parts[0]?.slice(0, 2).toUpperCase() || '·';
-}
-
 export function DashboardScreen({ navigation }: { navigation: any }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
+  const { refresh: refreshAvatar } = useAvatar();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -58,26 +57,33 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
   const [weights, setWeights] = useState<WeightEntry[]>([]);
   const [todaySteps, setTodaySteps] = useState(0);
   const [insights, setInsights] = useState<string[]>([]);
+  const [deficitData, setDeficitData] = useState<{
+    profile: UserProfile | undefined; foodLogs: FoodLogEntry[]; activities: DailyActivity[]; healthSyncedOn: string | null;
+  }>({ profile: undefined, foodLogs: [], activities: [], healthSyncedOn: null });
   const [restDaySuggested, setRestDaySuggested] = useState(false);
 
   const loadDashboard = useCallback(async () => {
     try {
-      const [profile, w, weightEntries, activities] = await Promise.all([
+      const today = toDateString();
+      const [profile, w, weightEntries, activities, foodLogs, healthSyncedOn] = await Promise.all([
         api.getUserProfile(),
         api.getRecentWorkouts(20),
         api.getWeightEntries(30),
         api.getDailyActivities(14),
+        api.getFoodLogByDateRange(shiftDate(today, -7), today),
+        getLastHealthSyncDate(),
       ]);
 
       setWorkouts(w);
       setWeights(weightEntries);
+      setDeficitData({ profile, foodLogs, activities, healthSyncedOn });
 
       const todayActivity = activities.find((a: DailyActivity) => a.date === toDateString());
       setTodaySteps(todayActivity?.steps ?? 0);
 
       if (profile) {
         const macros = calculateMacroTargets(profile);
-        const todayLog = await api.getFoodLogByDate(toDateString());
+        const todayLog = foodLogs.filter((f) => f.date === today);
         const eaten = todayLog.reduce(
           (acc, e) => ({ calories: acc.calories + e.calories, protein: acc.protein + e.protein }),
           { calories: 0, protein: 0 },
@@ -164,7 +170,9 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
     }
   }, []);
 
-  useEffect(() => { loadDashboard(); }, [loadDashboard]);
+  // On focus, not just mount: food and weight are logged on separate pages, and
+  // coming back from one doesn't remount this tab.
+  useFocusEffect(useCallback(() => { loadDashboard(); }, [loadDashboard]));
 
   // Today should always show the top of the page, not wherever you last
   // scrolled to. Two cases: switching back to this tab from elsewhere (a
@@ -190,7 +198,8 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
   const onRefresh = useCallback(() => {
     setRefreshing(true);
     loadDashboard();
-  }, [loadDashboard]);
+    refreshAvatar();
+  }, [loadDashboard, refreshAvatar]);
 
   const handleGenerateWorkout = useCallback(async () => {
     setGenerating(true);
@@ -267,10 +276,12 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
         </View>
         <TouchableOpacity
           onPress={() => navigation.getParent()?.navigate('Profile')}
-          style={[styles.avatar, { backgroundColor: colors.surfaceInset, borderColor: colors.hairline }]}
+          style={{ marginTop: 4 }}
           activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Profile and settings"
         >
-          <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 18, color: colors.mutedStrong }}>{initials(user?.name)}</Text>
+          <Avatar colors={colors} size={60} borderWidth={1.5} />
           {/* Gear badge — the avatar alone read as a static initials chip,
               not a settings entry point. This makes "there's more here,
               tap me" explicit instead of relying on the user discovering it. */}
@@ -355,6 +366,16 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
         />
         <RingStat colors={colors} percent={stepsPercent} color={colors.info} value={formatSteps(todaySteps)} label="steps" />
       </View>
+
+      {/* Deficit preview; the full version with ranges and per-day detail is on
+          Progress, next to the weight trend it should explain. */}
+      <TouchableOpacity
+        style={{ marginHorizontal: 16, marginTop: 24 }}
+        activeOpacity={0.8}
+        onPress={() => navigation.navigate('Progress', { screen: 'ProgressOverview', params: { tab: 'body' } })}
+      >
+        <CalorieDeficitCard compact colors={colors} {...deficitData} />
+      </TouchableOpacity>
 
       {/* Progress preview — Progress is a tab now, so this card is a shortcut
           into it rather than the only way in, but it stays: user testing
@@ -463,7 +484,6 @@ function RingStat({ colors, percent, color, value, suffix, label }: {
 const styles = StyleSheet.create({
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   header: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', paddingTop: 60, paddingHorizontal: 20 },
-  avatar: { width: 60, height: 60, borderRadius: 30, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
   avatarBadge: {
     position: 'absolute', bottom: -2, right: -2, width: 22, height: 22, borderRadius: 11,
     borderWidth: 2, alignItems: 'center', justifyContent: 'center',

@@ -4,6 +4,7 @@ import type {
   NutritionAdjustment, FoodItem,
 } from '@fittrack/core';
 import { getToken } from './auth-storage';
+import { avatarImagePath, avatarUploadBody } from './avatar';
 
 const API_BASE = __DEV__
   ? 'http://localhost:3000'
@@ -323,6 +324,70 @@ export async function getProgressPhotoImageSource(id: string): Promise<{ uri: st
   };
 }
 
+// ==================== Avatar ====================
+
+// Throws on failure, so "couldn't check" isn't mistaken for "no picture".
+export async function getAvatarVersion(): Promise<string | null> {
+  const res = await apiFetch('/api/fitness/avatar');
+  await throwIfNotOk(res, 'Could not load profile photo');
+  return (await res.json()).version;
+}
+
+export async function uploadAvatar(base64Jpeg: string): Promise<string> {
+  const res = await apiFetch('/api/fitness/avatar', {
+    method: 'POST',
+    body: JSON.stringify(avatarUploadBody(base64Jpeg)),
+  });
+  await throwIfNotOk(res, 'Could not save photo');
+  return (await res.json()).version;
+}
+
+export async function deleteAvatar(): Promise<void> {
+  const res = await apiFetch('/api/fitness/avatar', { method: 'DELETE' });
+  await throwIfNotOk(res, 'Could not remove photo');
+}
+
+export async function getAvatarImageSource(version: string): Promise<{ uri: string; headers: Record<string, string> }> {
+  const token = await getToken();
+  return {
+    uri: `${API_BASE}${avatarImagePath(version)}`,
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  };
+}
+
+// ==================== AI access (read-only MCP) ====================
+
+export const MCP_SERVER_URL = `${API_BASE}/api/mcp/readonly`;
+
+export interface McpTokenInfo {
+  createdAt: string;
+  lastUsedAt: string | null;
+  timezone: string;
+}
+
+// Throws on failure, so "couldn't check" isn't mistaken for "no token".
+export async function getMcpToken(): Promise<McpTokenInfo | null> {
+  const res = await apiFetch('/api/fitness/mcp-token');
+  await throwIfNotOk(res, 'Could not check AI access');
+  return (await res.json()).token;
+}
+
+// Replaces any existing token. The server never shows this value again. It dates
+// everything in the phone's timezone, which it has no other way to know.
+export async function createMcpToken(): Promise<string> {
+  const res = await apiFetch('/api/fitness/mcp-token', {
+    method: 'POST',
+    body: JSON.stringify({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+  });
+  await throwIfNotOk(res, 'Could not create a token');
+  return (await res.json()).token;
+}
+
+export async function revokeMcpToken(): Promise<void> {
+  const res = await apiFetch('/api/fitness/mcp-token', { method: 'DELETE' });
+  await throwIfNotOk(res, 'Could not revoke the token');
+}
+
 // ==================== Activities ====================
 
 export async function getDailyActivities(limit = 90): Promise<DailyActivity[]> {
@@ -331,12 +396,20 @@ export async function getDailyActivities(limit = 90): Promise<DailyActivity[]> {
   return res.json();
 }
 
+// Throws rather than returning [] on failure, so "couldn't check" is never
+// mistaken for "nothing there".
+export async function getDailyActivitiesByDateRange(startDate: string, endDate: string): Promise<DailyActivity[]> {
+  const res = await apiFetch(`/api/fitness/activities?startDate=${startDate}&endDate=${endDate}&limit=366`);
+  await throwIfNotOk(res, 'Could not load activities');
+  return res.json();
+}
+
 export async function saveDailyActivity(data: {
   date: string;
   steps: number;
   activeCalories: number;
   restingHeartRate?: number;
-  sleepHours?: number;
+  sleepHours?: number | null; // null clears the saved value
   source?: string;
 }): Promise<void> {
   const res = await apiFetch('/api/fitness/activities', {

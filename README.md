@@ -37,6 +37,7 @@ Expert workout planner, smart nutrition tracker, and analytics dashboard. Built 
 - **Nutrition Tracker** - Daily food logging with macro tracking (calories, protein, carbs, fat). Adaptive calorie adjustments based on weight trends.
 - **Analytics Dashboard** - Weight trend charts, strength progression, daily step tracking, and activity analysis.
 - **Apple Health Sync** - Integrates with iOS Shortcuts to sync steps, active calories, and heart rate data.
+- **AI access** - A read-only MCP server so your own AI assistant can read your data. See [docs/mcp-read-only.md](docs/mcp-read-only.md).
 - **Supplement Guide** - Evidence-based supplement recommendations tailored to your fitness goals.
 - **Authentication** - Email/password and Google sign-in via Auth.js.
 - **Dark Mode** - Full dark/light/system theme support.

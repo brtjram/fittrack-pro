@@ -4,6 +4,7 @@ import { NavigationContainer } from '@react-navigation/native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useFonts } from 'expo-font';
 import { AuthProvider, useAuth } from './src/hooks/useAuth';
+import { AvatarProvider } from './src/hooks/useAvatar';
 import { useTheme } from './src/theme/useTheme';
 import { useNotifications } from './src/hooks/useNotifications';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
@@ -117,7 +118,9 @@ export default function App() {
     <ErrorBoundary>
       <SafeAreaProvider>
         <AuthProvider>
-          <AppContent />
+          <AvatarProvider>
+            <AppContent />
+          </AvatarProvider>
         </AuthProvider>
       </SafeAreaProvider>
     </ErrorBoundary>
