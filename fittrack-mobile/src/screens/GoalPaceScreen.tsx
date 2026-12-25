@@ -20,7 +20,7 @@ const PACE_OPTIONS = [0.5, 0.8, 1.2];
 const KCAL_PER_LB = 3500;
 const PACE_REASON_PREFIX = 'Goal & pace:';
 
-function extractPace(reason: string | undefined | null): number | null {
+export function extractPace(reason: string | undefined | null): number | null {
   if (!reason) return null;
   const match = /Goal & pace: ([\d.]+) lb\/week/.exec(reason);
   return match ? parseFloat(match[1]) : null;

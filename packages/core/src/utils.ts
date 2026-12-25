@@ -54,6 +54,23 @@ export function resolveCurrentWeight(
   return latest.weightLbs;
 }
 
+// Recent weight trend in lb/week, signed (negative = losing). Compares the
+// latest weigh-in with the one 7 entries back (or the oldest available) and
+// normalizes by the actual days between them — entries aren't necessarily
+// daily, so an entry count can't stand in for a week. Returns null when the
+// span is under 7 days: too short to extrapolate without amplifying normal
+// day-to-day water-weight swings.
+export function weeklyRate(entries: { date: string; weightLbs: number }[]): number | null {
+  if (entries.length < 2) return null;
+  const sorted = [...entries].sort((a, b) => a.date.localeCompare(b.date));
+  const latest = sorted[sorted.length - 1];
+  const baseline = sorted[Math.max(0, sorted.length - 8)];
+  // Date-only strings parse as UTC, so DST changes can't skew the day count.
+  const days = (Date.parse(latest.date.slice(0, 10)) - Date.parse(baseline.date.slice(0, 10))) / 86400000;
+  if (!(days >= 7)) return null;
+  return ((latest.weightLbs - baseline.weightLbs) / days) * 7;
+}
+
 // Body fat only rides along with a weigh-in on days a smart scale actually
 // measured it (see healthkit.ts syncHealthKitToServer), so the most recent
 // weight entry frequently has no bodyFatPercent even though an earlier one

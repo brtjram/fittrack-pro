@@ -13,15 +13,18 @@ import { SectionLabel, ListGroup, ListRow } from '../components/ui';
 import * as api from '../services/api';
 import { getHealthKitStatus } from '../services/healthkit';
 import { calculateMacroTargets } from '@fittrack/core/src/algorithms/macro-calculator';
-import { resolveCurrentWeight } from '@fittrack/core';
+import { resolveCurrentWeight, roundTo, weeklyRate } from '@fittrack/core';
 import type { UserProfile, WeightEntry } from '@fittrack/core';
 import type { TransformationChallenge } from '../services/api';
+import { extractPace } from './GoalPaceScreen';
 
 const SPLIT_LABEL: Record<string, string> = {
   ppl: 'PPL · 6 days', upper_lower: 'Upper/Lower · 4 days', full_body: 'Full body · 3 days', bro_split: 'Bro split · 5 days',
 };
+// Phrased as goals, not as what's happening — the weigh-in trend may be going
+// the other way, and is shown separately.
 const GOAL_LABEL: Record<string, string> = {
-  fat_loss: 'Losing fat', muscle_gain: 'Building muscle', recomp: 'Recomping', maintain: 'Maintaining', ai_coach: 'Coached plan', challenge: '12-week challenge',
+  fat_loss: 'Lose fat', muscle_gain: 'Build muscle', recomp: 'Recomp', maintain: 'Maintain', ai_coach: 'Coached plan', challenge: '12-week challenge',
 };
 
 // "Coached plan" on its own doesn't tell the user what they're actually
@@ -33,6 +36,24 @@ function goalLabel(profile: UserProfile, currentWeightLbs: number): string {
   if (profile.targetWeightLbs < currentWeightLbs) return GOAL_LABEL.fat_loss;
   if (profile.targetWeightLbs > currentWeightLbs) return GOAL_LABEL.muscle_gain;
   return GOAL_LABEL.maintain;
+}
+
+// The pace chosen on Goal & pace, if there is one. Coach and challenge modes
+// set calories directly without a pace.
+function plannedPace(profile: UserProfile): number | null {
+  if (profile.goal !== 'fat_loss' && profile.goal !== 'muscle_gain') return null;
+  try {
+    return extractPace(JSON.parse(profile.nutritionTargetOverride ?? 'null')?.reason);
+  } catch {
+    return null;
+  }
+}
+
+function trendLabel(rate: number | null): string {
+  if (rate === null) return 'Recent trend: needs weigh-ins at least a week apart';
+  const rounded = roundTo(rate, 1);
+  if (rounded === 0) return 'Recent trend: steady';
+  return `Recent trend: ${rounded > 0 ? '+' : ''}${rounded.toFixed(1)} lb/week`;
 }
 
 function initials(name?: string | null): string {
@@ -48,7 +69,6 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<UserProfile | undefined>();
   const [weights, setWeights] = useState<WeightEntry[]>([]);
-  const [weeklyRate, setWeeklyRate] = useState(0);
   const [healthStatus, setHealthStatus] = useState<{ enabled: boolean; lastSync: string | null }>({ enabled: false, lastSync: null });
   const [challenge, setChallenge] = useState<TransformationChallenge | null>(null);
 
@@ -66,13 +86,7 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
       if (p.status === 'fulfilled') setProfile(p.value);
       if (hk.status === 'fulfilled') setHealthStatus({ enabled: hk.value.enabled, lastSync: hk.value.lastSync });
       if (ch.status === 'fulfilled') setChallenge(ch.value);
-      if (weights.status === 'fulfilled') {
-        const sorted = [...weights.value].sort((a, b) => a.date.localeCompare(b.date));
-        setWeights(sorted);
-        if (sorted.length >= 2) {
-          setWeeklyRate(sorted[sorted.length - 1].weightLbs - sorted[Math.max(0, sorted.length - 8)].weightLbs);
-        }
-      }
+      if (weights.status === 'fulfilled') setWeights(weights.value);
     } finally {
       setLoading(false);
     }
@@ -105,8 +119,9 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
   // been logged.
   const currentWeight = profile ? resolveCurrentWeight(weights, profile.currentWeightLbs) : null;
   const macros = profile ? calculateMacroTargets(profile) : null;
+  const pace = profile ? plannedPace(profile) : null;
   const planSentence = profile
-    ? `${goalLabel(profile, currentWeight ?? profile.currentWeightLbs)}${weeklyRate !== 0 ? ` at ${Math.abs(weeklyRate).toFixed(1)} lb a week` : ''}, ${SPLIT_LABEL[profile.preferredSplit]?.toLowerCase() ?? ''}.`
+    ? `Goal: ${goalLabel(profile, currentWeight ?? profile.currentWeightLbs).toLowerCase()}${pace !== null ? ` at a planned ${pace} lb a week` : ''}, ${SPLIT_LABEL[profile.preferredSplit]?.toLowerCase() ?? ''}.`
     : 'Complete your profile to get a plan.';
 
   const lastSyncFormatted = healthStatus.lastSync
@@ -146,6 +161,9 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
           </TouchableOpacity>
         </View>
         <Text style={{ fontFamily: Fonts.serif, fontSize: 18, lineHeight: 25, color: colors.ink }}>{planSentence}</Text>
+        {profile && (
+          <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.mutedForeground, marginTop: 6 }}>{trendLabel(weeklyRate(weights))}</Text>
+        )}
         {macros && profile && (
           <View style={styles.pillRow}>
             <Pill colors={colors} label={`${Math.round(macros.calories)} kcal`} progress />
