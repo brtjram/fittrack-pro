@@ -14,6 +14,8 @@ import type { ThemeColors } from '../theme/colors';
 import { Markdown } from '../components/Markdown';
 import * as api from '../services/api';
 import { getToken } from '../services/auth-storage';
+import { analyticsHeaders, track } from '../services/analytics';
+import type { AnalyticsSuggestion } from '@fittrack/core';
 
 const API_BASE = __DEV__
   ? 'http://localhost:3000'
@@ -21,14 +23,19 @@ const API_BASE = __DEV__
 
 // `draft` only fills the box: planning replaces upcoming workouts, so it
 // shouldn't happen on a single tap.
-const SUGGESTED: Array<{ icon: typeof Utensils; label: string; draft?: string }> = [
-  { icon: CalendarDays, label: 'Plan my next two weeks', draft: 'Plan my workouts for this week and next. I can train on ' },
-  { icon: Utensils, label: 'What should I eat after a workout?' },
-  { icon: TrendingUp, label: 'How do I break a strength plateau?' },
-  { icon: Activity, label: 'Is today a good day to train hard?' },
+// `id` is what analytics records, never the text.
+const SUGGESTED: Array<{ id: AnalyticsSuggestion; icon: typeof Utensils; label: string; draft?: string }> = [
+  { id: 'plan_two_weeks', icon: CalendarDays, label: 'Plan my next two weeks', draft: 'Plan my workouts for this week and next. I can train on ' },
+  { id: 'after_workout', icon: Utensils, label: 'What should I eat after a workout?' },
+  { id: 'strength_plateau', icon: TrendingUp, label: 'How do I break a strength plateau?' },
+  { id: 'train_hard_today', icon: Activity, label: 'Is today a good day to train hard?' },
 ];
 
-const QUICK_REPLIES = ['Change the split', 'Adjust the pace', 'Explain these numbers'];
+const QUICK_REPLIES: Array<{ id: AnalyticsSuggestion; label: string }> = [
+  { id: 'change_split', label: 'Change the split' },
+  { id: 'adjust_pace', label: 'Adjust the pace' },
+  { id: 'explain_numbers', label: 'Explain these numbers' },
+];
 
 const SPLIT_LABEL: Record<string, string> = {
   ppl: 'PPL', upper_lower: 'Upper/Lower', full_body: 'Full body', bro_split: 'Body part split',
@@ -107,10 +114,11 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     };
   }, []);
 
-  const send = useCallback(async (text: string) => {
+  const send = useCallback(async (text: string, source: 'typed' | 'suggestion' = 'typed') => {
     const trimmed = text.trim();
     if (!trimmed || loading || clearing) return;
     started.current = true;
+    track('coach_message_sent', { source });
 
     const userMsg: Message = { role: 'user', content: trimmed };
     const next = [...messages, userMsg];
@@ -125,6 +133,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         headers: {
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(await analyticsHeaders()),
         },
         body: JSON.stringify({ messages: next }),
       });
@@ -151,6 +160,8 @@ export function ChatScreen({ navigation }: { navigation: any }) {
         accumulated = await res.text();
         setFromAccumulated();
       }
+      // There is no Apply button: the server has already applied what's listed.
+      if (splitPlan(accumulated).plan?.applied?.length) track('coach_plan_applied');
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setMessages([...next, { role: 'assistant', content: `Sorry, something went wrong (${msg}). Please try again.` }]);
@@ -164,6 +175,7 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     try {
       await api.clearCoachThread();
       setMessages([]);
+      track('coach_new_conversation');
     } catch (e) {
       Alert.alert('Could not start a new conversation', e instanceof Error ? e.message : 'Please try again.');
     } finally {
@@ -243,11 +255,12 @@ export function ChatScreen({ navigation }: { navigation: any }) {
               Ask about training, food or recovery. I can also set your targets and put workouts on your schedule.
             </Text>
             <View style={{ gap: 9 }}>
-              {SUGGESTED.map(({ icon: Icon, label, draft }) => (
+              {SUGGESTED.map(({ id, icon: Icon, label, draft }) => (
                 <TouchableOpacity
                   key={label}
                   onPress={() => {
-                    if (!draft) return send(label);
+                    track('coach_suggestion_tapped', { suggestion: id });
+                    if (!draft) return send(label, 'suggestion');
                     setInput(draft);
                     inputRef.current?.focus();
                   }}
@@ -286,14 +299,17 @@ export function ChatScreen({ navigation }: { navigation: any }) {
 
         {showQuickReplies && (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 16 }}>
-            {QUICK_REPLIES.map((q) => (
+            {QUICK_REPLIES.map(({ id, label }) => (
               <TouchableOpacity
-                key={q}
-                onPress={() => send(q)}
+                key={id}
+                onPress={() => {
+                  track('coach_suggestion_tapped', { suggestion: id });
+                  send(label, 'suggestion');
+                }}
                 accessibilityRole="button"
                 style={{ borderRadius: 99, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.hairline }}
               >
-                <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 13, color: colors.ink }}>{q}</Text>
+                <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 13, color: colors.ink }}>{label}</Text>
               </TouchableOpacity>
             ))}
           </View>

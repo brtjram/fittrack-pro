@@ -1,0 +1,102 @@
+// Every usage event the app and server may send to PostHog, and the only
+// properties each may carry. Shared, with no React Native or Next imports, so
+// both sides enforce the same rules. See docs/analytics.md.
+//
+// Privacy: this is an allowlist. A property is sent only if it is listed here
+// for that event and its value has the listed shape. Never list a health value
+// (weight, calories, macros, food names, body fat, heart rate, sleep, steps),
+// text the user wrote, or a name or email.
+
+export type AnalyticsMeal = 'breakfast' | 'lunch' | 'dinner' | 'snack';
+export type AnalyticsSuggestion =
+  | 'plan_two_weeks' | 'after_workout' | 'strength_plateau' | 'train_hard_today'
+  | 'change_split' | 'adjust_pace' | 'explain_numbers';
+export type CoachTool =
+  | 'save_coaching_instructions' | 'schedule_workout_plan' | 'set_nutrition_targets'
+  | 'set_ai_coach_goal' | 'remember_insight';
+type Outcome = 'success' | 'failure';
+type NoProps = Record<never, never>;
+
+export interface AppAnalyticsEvents {
+  app_opened: NoProps;
+  screen_viewed: { screen: string };
+  coach_message_sent: { source?: 'typed' | 'suggestion' };
+  coach_plan_applied: NoProps;
+  coach_suggestion_tapped: { suggestion: AnalyticsSuggestion };
+  coach_new_conversation: NoProps;
+  food_logged: { method: 'ai' | 'search' | 'barcode' | 'manual'; meal: AnalyticsMeal };
+  workout_completed: NoProps;
+  workout_rescheduled: { kind: 'move' | 'swap' | 'stack' };
+  weigh_in_logged: NoProps;
+  healthkit_sync: { result: Outcome; sample_count?: number };
+  healthkit_backfill: { result: Outcome; entry_count?: number };
+  avatar_updated: { action: 'set' | 'removed' };
+  adaptive_plan_applied: NoProps;
+  analytics_opt_out_changed: { opted_out: boolean };
+}
+
+export interface ServerAnalyticsEvents {
+  coach_tool_outcome: {
+    tool: CoachTool; result: Outcome;
+    added_count?: number; replaced_count?: number; kept_count?: number;
+  };
+}
+
+export type AnalyticsEvents = AppAnalyticsEvents & ServerAnalyticsEvents;
+export type AnalyticsProps = Record<string, string | number | boolean>;
+
+type Check<T> = (value: unknown) => value is T;
+type Checks = { [E in keyof AnalyticsEvents]: { [P in keyof AnalyticsEvents[E]]-?: Check<NonNullable<AnalyticsEvents[E][P]>> } };
+
+const oneOf = <T extends string>(...allowed: T[]): Check<T> =>
+  (value): value is T => (allowed as unknown[]).includes(value);
+const isBoolean: Check<boolean> = (value): value is boolean => typeof value === 'boolean';
+const isCount: Check<number> = (value): value is number => Number.isInteger(value) && (value as number) >= 0;
+// A route name from the navigator. No spaces or punctuation, so not a sentence.
+const isRouteName: Check<string> = (value): value is string => typeof value === 'string' && /^[A-Za-z]{1,40}$/.test(value);
+const outcome = oneOf('success', 'failure');
+
+export const ANALYTICS_EVENTS: Checks = {
+  app_opened: {},
+  screen_viewed: { screen: isRouteName },
+  coach_message_sent: { source: oneOf('typed', 'suggestion') },
+  coach_plan_applied: {},
+  coach_suggestion_tapped: {
+    suggestion: oneOf(
+      'plan_two_weeks', 'after_workout', 'strength_plateau', 'train_hard_today',
+      'change_split', 'adjust_pace', 'explain_numbers',
+    ),
+  },
+  coach_new_conversation: {},
+  food_logged: { method: oneOf('ai', 'search', 'barcode', 'manual'), meal: oneOf('breakfast', 'lunch', 'dinner', 'snack') },
+  workout_completed: {},
+  workout_rescheduled: { kind: oneOf('move', 'swap', 'stack') },
+  weigh_in_logged: {},
+  healthkit_sync: { result: outcome, sample_count: isCount },
+  healthkit_backfill: { result: outcome, entry_count: isCount },
+  avatar_updated: { action: oneOf('set', 'removed') },
+  adaptive_plan_applied: {},
+  analytics_opt_out_changed: { opted_out: isBoolean },
+  coach_tool_outcome: {
+    tool: oneOf(
+      'save_coaching_instructions', 'schedule_workout_plan', 'set_nutrition_targets',
+      'set_ai_coach_goal', 'remember_insight',
+    ),
+    result: outcome, added_count: isCount, replaced_count: isCount, kept_count: isCount,
+  },
+};
+
+/** The properties that may be sent, or null if the event itself is unknown. */
+export function sanitizeAnalyticsProps(event: string, props?: object | null): AnalyticsProps | null {
+  if (!Object.prototype.hasOwnProperty.call(ANALYTICS_EVENTS, event)) return null;
+  const checks = ANALYTICS_EVENTS[event as keyof AnalyticsEvents] as Record<string, Check<string | number | boolean>>;
+  const clean: AnalyticsProps = {};
+  for (const [key, isAllowed] of Object.entries(checks)) {
+    const value = (props as Record<string, unknown> | null | undefined)?.[key];
+    if (isAllowed(value)) clean[key] = value;
+  }
+  return clean;
+}
+
+/** Sent as "1" with coach requests, so the server stays quiet for someone who opted out in the app. */
+export const ANALYTICS_OPT_OUT_HEADER = 'X-Analytics-Opt-Out';

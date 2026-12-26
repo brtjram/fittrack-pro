@@ -6,6 +6,7 @@ import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
 import { Sparkline, PillButton, Divider } from '../components/ui';
 import * as api from '../services/api';
+import { track } from '../services/analytics';
 import type { WeightEntry, WeightUnit } from '@fittrack/core';
 import { convertWeight, convertToLbs } from '@fittrack/core';
 
@@ -69,6 +70,7 @@ export function WeighInScreen({ navigation }: { navigation: any }) {
       // (rather than sending null) leaves whatever's already on today's
       // entry untouched, since the API skips undefined fields on upsert.
       await api.addWeightEntry({ date: today, weightLbs: Math.round(value * 10) / 10 });
+      track('weigh_in_logged');
       navigation.goBack();
     } finally {
       setSaving(false);

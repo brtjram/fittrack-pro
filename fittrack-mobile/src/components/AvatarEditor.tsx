@@ -5,6 +5,7 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { Avatar } from './Avatar';
 import { useAvatar } from '../hooks/useAvatar';
 import { AVATAR_SIZE, centerSquare } from '../services/avatar';
+import { track } from '../services/analytics';
 import { Fonts } from '../theme/fonts';
 
 const PICKER_OPTIONS: ImagePicker.ImagePickerOptions = {
@@ -41,6 +42,7 @@ export function AvatarEditor({ colors }: { colors: any }) {
   const save = async (result: ImagePicker.ImagePickerResult) => {
     if (result.canceled || !result.assets[0]) return;
     await upload(await toSquareJpeg(result.assets[0].uri));
+    track('avatar_updated', { action: 'set' });
   };
 
   const takePhoto = () => run('Could not update photo', async () => {
@@ -62,10 +64,15 @@ export function AvatarEditor({ colors }: { colors: any }) {
     await save(await ImagePicker.launchImageLibraryAsync(PICKER_OPTIONS));
   });
 
+  const removePhoto = () => run('Could not remove photo', async () => {
+    await remove();
+    track('avatar_updated', { action: 'removed' });
+  });
+
   const confirmRemove = () => {
     Alert.alert('Remove photo?', 'Your initials will be shown instead.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Remove', style: 'destructive', onPress: () => { run('Could not remove photo', remove); } },
+      { text: 'Remove', style: 'destructive', onPress: () => { removePhoto(); } },
     ]);
   };
 

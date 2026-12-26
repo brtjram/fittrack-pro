@@ -30,6 +30,7 @@ tested shows up as a failure, not a skip.
 | `mcp-read-only` | Read-only MCP server: auth, protocol, argument checks, no private fields, every summary's numbers | Runs the real routes, auth, proxy, tools and `api.ts` with a fake database; static check of the app wiring and migration |
 | `reschedule` | Move a planned workout: empty day, swap, stack, refusals, retries, auth | Runs the real `reschedule.ts`, and the real `api.ts` against the real workouts route with a fake database; static check of the Train tab |
 | `overload-readout` | "Am I progressively overloading?": classification, next step, which sessions count, sleep and protein note | Runs the real `overload-readout.ts`; static check of the two screens |
+| `analytics` | Usage analytics: no health values, text or identity sent, opt-out, no key, id only, PostHog failures never reach the user | Runs the real `analytics-events.ts`, `analytics-client.ts`, `analytics.ts`, `analytics-server.ts` and chat route with a fake PostHog client and fetch; static check of the call sites, Profile switch and docs table. The PostHog SDK itself isn't run |
 | `apple-health-scroll` | Apple Health history didn't scroll | Static check of the screen source |
 
 ## Which branch has which fix

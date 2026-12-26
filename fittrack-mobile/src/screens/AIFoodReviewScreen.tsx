@@ -6,6 +6,7 @@ import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
 import { PillButton } from '../components/ui';
 import * as foodLog from '../services/food-log';
+import { track } from '../services/analytics';
 import type { AnalyzedFoodItem } from '../services/api';
 import type { MealType } from '@fittrack/core';
 
@@ -23,8 +24,8 @@ function confidenceBadge(c: AnalyzedFoodItem['confidence']) {
 export function AIFoodReviewScreen({ route, navigation }: { route: any; navigation: any }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const { photoUri, meal, date, items, notes } = route.params as {
-    photoUri: string | null; meal: MealType; date: string; items: AnalyzedFoodItem[]; notes: string | null;
+  const { photoUri, meal, date, items, notes, fromBarcode } = route.params as {
+    photoUri: string | null; meal: MealType; date: string; items: AnalyzedFoodItem[]; notes: string | null; fromBarcode?: boolean;
   };
   const [reviewItems, setReviewItems] = useState<ReviewItem[]>(
     items.map((item, i) => ({ ...item, id: `${Date.now()}-${i}`, included: true })),
@@ -76,6 +77,8 @@ export function AIFoodReviewScreen({ route, navigation }: { route: any; navigati
         servingSizeG: item.servingSizeG || 1, meal,
         calories: item.calories, protein: item.protein, carbs: item.carbs, fat: item.fat,
       })));
+      const allManual = includedItems.every((item) => item.id.startsWith('manual-'));
+      track('food_logged', { method: allManual ? 'manual' : fromBarcode ? 'barcode' : 'ai', meal });
       // 'MainTabs' lives on the root stack, one level up from this screen's
       // own LogFood stack. popTo, not navigate: in React Navigation 7 navigate
       // pushes a second MainTabs and leaves the capture page underneath it.

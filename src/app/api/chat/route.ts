@@ -4,6 +4,7 @@ import { getAuthUserId } from '@/lib/api-auth';
 import { prisma } from '@/lib/prisma';
 import { getRecentCoachMemories, formatCoachMemoriesForPrompt } from '@/lib/services/coach-memory-service';
 import {
+  type ActionResult,
   type CoachingNotes,
   formatCoachingNotes,
   saveCoachingInstructionsAction,
@@ -16,6 +17,8 @@ import { getChallengePhase } from '@/lib/algorithms/challenge-phases';
 import { modelContext, type ChatTurn } from '@/lib/algorithms/coach-thread';
 import { NarrationFilter, stripToolNarration } from '@/lib/algorithms/coach-narration';
 import { clearCoachThread, getCoachThread, saveCoachExchange } from '@/lib/services/coach-thread-service';
+import { captureServerEvent } from '@/lib/services/analytics-server';
+import { ANALYTICS_OPT_OUT_HEADER, type CoachTool } from '@fittrack/core';
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
@@ -329,6 +332,9 @@ You have long-term memory of this user from past sessions (below, if any exists)
 
       for (const block of toolUseBlocks) {
         let resultText = 'Done.';
+        // For analytics: the tool ran, even if it had nothing to change.
+        let succeeded = false;
+        let counts: ActionResult['counts'];
 
         // A single tool erroring (a DB constraint, an unexpected input shape)
         // used to throw straight out of this loop and take the whole request
@@ -348,6 +354,7 @@ You have long-term memory of this user from past sessions (below, if any exists)
             currentProfile = result.profile;
             resultText = result.resultText;
             succeededToolResults.set(block.name, resultText);
+            succeeded = true;
           }
         } else if (block.name === 'schedule_workout_plan') {
           if (!currentProfile) {
@@ -361,6 +368,8 @@ You have long-term memory of this user from past sessions (below, if any exists)
             currentProfile = result.profile;
             resultText = result.resultText;
             if (result.changed !== false) succeededToolResults.set(block.name, resultText);
+            counts = result.counts;
+            succeeded = counts !== undefined;
           }
         } else if (block.name === 'set_nutrition_targets') {
           if (!currentProfile) {
@@ -370,6 +379,7 @@ You have long-term memory of this user from past sessions (below, if any exists)
             currentProfile = result.profile;
             resultText = result.resultText;
             succeededToolResults.set(block.name, resultText);
+            succeeded = true;
           }
         } else if (block.name === 'set_ai_coach_goal') {
           if (!currentProfile) {
@@ -379,15 +389,26 @@ You have long-term memory of this user from past sessions (below, if any exists)
             currentProfile = result.profile;
             resultText = result.resultText;
             succeededToolResults.set(block.name, resultText);
+            succeeded = true;
           }
         } else if (block.name === 'remember_insight') {
           const result = await rememberInsightAction(userId, block.input as { category: 'insight' | 'preference' | 'constraint' | 'outcome'; content: string });
           resultText = result.resultText;
           succeededToolResults.set(block.name, resultText);
+          succeeded = true;
         }
         } catch (err) {
           console.error(`[api/chat] Tool "${block.name}" failed:`, err);
           resultText = `Something went wrong trying to do that (${block.name.replace(/_/g, ' ')}) — nothing was changed. Let the user know and suggest they try again.`;
+        }
+
+        if (request.headers.get(ANALYTICS_OPT_OUT_HEADER) !== '1') {
+          // Not awaited, and never rejects: the reply doesn't wait for analytics.
+          void captureServerEvent(userId, 'coach_tool_outcome', {
+            tool: block.name as CoachTool, // Checked against the allowlist before sending.
+            result: succeeded ? 'success' : 'failure',
+            ...(counts && { added_count: counts.added, replaced_count: counts.replaced, kept_count: counts.kept }),
+          });
         }
 
         toolResults.push({ type: 'tool_result', tool_use_id: block.id, content: resultText });

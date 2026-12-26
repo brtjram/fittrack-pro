@@ -44,6 +44,8 @@ export interface ActionResult {
   profile: FitnessProfile;
   /** False when the action ran but had nothing to change. */
   changed?: boolean;
+  /** Sessions affected. Only set once a plan has been scheduled. */
+  counts?: { added: number; replaced: number; kept: number };
 }
 
 export async function saveCoachingInstructionsAction(
@@ -153,7 +155,12 @@ export async function scheduleWorkoutPlanAction(
     await addCoachMemory(userId, { category: 'action', content: `${memoryParts.join('; ')}.` });
   }
 
-  return { resultText: [describeSchedule(outcome), ...settings].join('\n\n'), profile: current, changed };
+  return {
+    resultText: [describeSchedule(outcome), ...settings].join('\n\n'),
+    profile: current,
+    changed,
+    counts: { added: outcome.created.length, replaced: outcome.replaced.length, kept: outcome.kept.length },
+  };
 }
 
 export async function setNutritionTargetsAction(

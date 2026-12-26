@@ -13,6 +13,7 @@ import { Fonts } from '../theme/fonts';
 import { SectionLabel, PillButton } from '../components/ui';
 import * as api from '../services/api';
 import * as foodLog from '../services/food-log';
+import { track } from '../services/analytics';
 import { foods as COMMON_FOODS } from '@fittrack/core/src/data/foods';
 import type { FoodItem, MealType } from '@fittrack/core';
 
@@ -226,6 +227,7 @@ export function LogFoodScreen({ navigation, route }: { navigation: any; route: a
       carbs: food.carbsPer100g * factor,
       fat: food.fatPer100g * factor,
     });
+    track('food_logged', { method: 'search', meal });
     navigation.goBack();
   }, [meal, logDate, navigation]);
 
@@ -258,6 +260,7 @@ export function LogFoodScreen({ navigation, route }: { navigation: any; route: a
             confidence: 'high',
           }],
           notes: null,
+          fromBarcode: true,
         });
         closeBarcode();
         return;

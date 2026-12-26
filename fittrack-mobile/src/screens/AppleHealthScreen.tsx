@@ -7,6 +7,7 @@ import { Fonts } from '../theme/fonts';
 import { SectionLabel, ListGroup, ListRow } from '../components/ui';
 import { getHealthKitStatus, setHealthKitEnabled, requestHealthKitPermissions, syncHealthKitToServer, RESYNC_DAYS, type HealthKitStatus } from '../services/healthkit';
 import * as api from '../services/api';
+import { track } from '../services/analytics';
 import { backfillFoodToHealth, isFoodWriteEnabled, setFoodWriteEnabled } from '../services/food-log';
 import { FOOD_BACKFILL_DAYS, resolveLatestBodyFat, shiftDate, toDateString } from '@fittrack/core';
 import type { DailyActivity } from '@fittrack/core';
@@ -92,6 +93,7 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
 
   const runSync = async (days: number) => {
     setSyncingDays(days);
+    let tracked = false;
     try {
       // Re-requesting is a no-op for types already granted and silent for
       // types already denied — but it's what actually surfaces the iOS
@@ -105,6 +107,9 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
         api.saveDailyActivity, api.addWeightEntry, days,
         days === RESYNC_DAYS ? (done, total) => setProgress({ done, total }) : undefined,
       );
+      // The number of days saved, not anything read from Health.
+      track('healthkit_sync', { result: result.errors > 0 ? 'failure' : 'success', sample_count: result.synced });
+      tracked = true;
       setNoDataDays(result.hasData ? null : days);
       await load();
       if (days === RESYNC_DAYS && result.hasData) {
@@ -115,6 +120,7 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
         }
       }
     } catch {
+      if (!tracked) track('healthkit_sync', { result: 'failure' });
       Alert.alert('Sync Failed', 'Could not sync HealthKit data. Please try again.');
     } finally {
       setSyncingDays(null);
@@ -167,6 +173,7 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
     setBackfilling(true);
     try {
       const count = await backfillFoodToHealth();
+      track('healthkit_backfill', { result: 'success', entry_count: count });
       Alert.alert(
         count === 0 ? 'Nothing to Add' : 'Food Added',
         count === 0
@@ -174,6 +181,7 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
           : `${count === 1 ? '1 food entry' : `${count} food entries`} from the last ${FOOD_BACKFILL_DAYS} days ${count === 1 ? 'is' : 'are'} in Health.`,
       );
     } catch {
+      track('healthkit_backfill', { result: 'failure' });
       Alert.alert('Could Not Add Food', 'Some food may be missing from Health. It is safe to try again: nothing is added twice.');
     } finally {
       setBackfilling(false);
