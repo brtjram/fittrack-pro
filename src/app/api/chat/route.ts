@@ -336,7 +336,7 @@ async function handleChat(request: NextRequest, userId: string) {
     // Run with tools to potentially persist changes
     const toolResponse = await client.messages.create({
       model: AI_MODEL,
-      max_tokens: 1024,
+      max_tokens: 4096, // Sonnet 5.6 always thinks and thinking counts toward this; 1024 could truncate the reply/tool call
       system: systemBlocks,
       messages,
       tools: COACH_TOOLS,
@@ -455,7 +455,7 @@ async function handleChat(request: NextRequest, userId: string) {
 
       const followUp = client.messages.stream({
         model: AI_MODEL,
-        max_tokens: 1024,
+        max_tokens: 4096, // Sonnet 5.6 always thinks and thinking counts toward this; 1024 could truncate the reply/tool call
         system: systemBlocks,
         messages: messagesWithTool,
       });
@@ -552,7 +552,7 @@ async function handleChat(request: NextRequest, userId: string) {
   // Normal streaming path (no persisted changes detected)
   const stream = client.messages.stream({
     model: AI_MODEL,
-    max_tokens: 1024,
+    max_tokens: 4096, // Sonnet 5.6 always thinks and thinking counts toward this; 1024 could truncate the reply/tool call
     system: systemBlocks,
     messages,
   });

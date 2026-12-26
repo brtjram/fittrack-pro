@@ -32,6 +32,7 @@ tested shows up as a failure, not a skip.
 | `overload-readout` | "Am I progressively overloading?": classification, next step, which sessions count, sleep and protein note | Runs the real `overload-readout.ts`; static check of the two screens |
 | `analytics` | Usage analytics: no health values, text or identity sent, opt-out, no key, id only, PostHog failures never reach the user | Runs the real `analytics-events.ts`, `analytics-client.ts`, `analytics.ts`, `analytics-server.ts` and chat route with a fake PostHog client and fetch; static check of the call sites, Profile switch and docs table. The PostHog SDK itself isn't run |
 | `ai-usage` | AI cost/abuse controls: per-user quotas (50/day, 10/min), usage logging with cost, model bump, prompt-cache structure | Runs the real `ai-usage.ts`, `ai-usage-service.ts` and chat route with in-memory tables and fake Anthropic; static check of food routes/service, schema, migration and spend docs |
+| `food-analysis` | Food AI vs Sonnet 5.6 request rules: no forced tool use (Dec 26 outage), strict tool schema, thinking-sized max_tokens, text-reply retry | Runs the real `food-photo-service.ts` against a fake Anthropic enforcing 5.6 rules (400 on forced tool_choice / sampling / thinking-off); static check of all call sites + route error logging |
 | `apple-health-scroll` | Apple Health history didn't scroll | Static check of the screen source |
 
 ## Which branch has which fix

@@ -34,6 +34,8 @@ export async function POST(request: NextRequest) {
     const result = await analyzeFoodPhoto(userId, image, mediaType, typeof description === 'string' ? description : undefined);
     return NextResponse.json(result);
   } catch (err) {
+    // Log server-side: a silent 500 here once hid a model-migration break.
+    console.error('[food-log/analyze-photo]', err);
     return NextResponse.json({ error: err instanceof Error ? err.message : 'Photo analysis failed.' }, { status: 500 });
   }
 }
