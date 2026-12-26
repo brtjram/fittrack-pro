@@ -12,6 +12,7 @@ import { NetworkStatus } from './src/components/NetworkStatus';
 import { AppNavigator } from './src/navigation/AppNavigator';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { FontAssets, Fonts } from './src/theme/fonts';
+import { identify, resetAnalytics, track } from './src/services/analytics';
 
 // React Native has no bundled URL polyfill (react-native-url-polyfill isn't a
 // dependency here), so `new URL(...).searchParams` leans on whatever partial
@@ -66,6 +67,21 @@ function AppContent() {
     return () => sub.remove();
   }, [loginWithToken]);
 
+  const userId = user?.id;
+  useEffect(() => {
+    if (loading) return;
+    if (userId) identify(userId);
+    else resetAnalytics();
+  }, [loading, userId]);
+
+  // The route's name only: its params can hold health data.
+  const lastScreen = useRef<string | undefined>(undefined);
+  const trackScreen = () => {
+    const screen: string | undefined = navigationRef.current?.getCurrentRoute()?.name;
+    if (screen && screen !== lastScreen.current) track('screen_viewed', { screen });
+    lastScreen.current = screen;
+  };
+
   if (loading) {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }}>
@@ -77,6 +93,8 @@ function AppContent() {
   return (
     <NavigationContainer
       ref={navigationRef}
+      onReady={trackScreen}
+      onStateChange={trackScreen}
       theme={{
         dark: isDark,
         colors: {
@@ -105,6 +123,9 @@ function AppContent() {
 export default function App() {
   const [fontsLoaded, fontError] = useFonts(FontAssets);
   if (fontError) console.error('[fonts] failed to load', fontError);
+
+  // The root component mounts once, so this is once per launch.
+  useEffect(() => { track('app_opened'); }, []);
 
   if (!fontsLoaded) {
     return (

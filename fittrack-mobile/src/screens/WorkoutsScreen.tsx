@@ -10,6 +10,7 @@ import { Fonts } from '../theme/fonts';
 import { SectionLabel, PillButton, SwipeToDelete, CoachBubble } from '../components/ui';
 import { ReschedulePanel } from '../components/ReschedulePanel';
 import * as api from '../services/api';
+import { track } from '../services/analytics';
 import type { WorkoutSession } from '@fittrack/core';
 
 function toDateString(d?: Date): string {
@@ -140,7 +141,8 @@ export function WorkoutsScreen({ navigation }: { navigation: any }) {
   const handleReschedule = useCallback(async (sessionId: string, date: string) => {
     setMovingTo(date);
     try {
-      const { moves } = await api.rescheduleWorkout(sessionId, date, toDateString());
+      const { mode, moves } = await api.rescheduleWorkout(sessionId, date, toDateString());
+      if (mode !== 'unchanged') track('workout_rescheduled', { kind: mode });
       const newDates = new Map(moves.map((m) => [m.sessionId, m.to]));
       // Applied here rather than reloading, which would bring back workouts
       // still in their delete grace period.

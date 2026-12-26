@@ -132,7 +132,7 @@ describe(`coach chat: screen (static) [${TARGET}]`, () => {
   });
   it('the planning suggestion fills the box instead of sending', () => {
     assert.match(screen, /label: 'Plan my next two weeks', draft: /);
-    assert.match(screen, /if \(!draft\) return send\(label\);\s+setInput\(draft\);/);
+    assert.match(screen, /if \(!draft\) return send\(label(?:, 'suggestion')?\);\s+setInput\(draft\);/);
   });
   it('every font the renderer uses is loaded', () => {
     const fonts = readSource('fittrack-mobile/src/theme/fonts.ts');

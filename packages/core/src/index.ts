@@ -13,6 +13,7 @@ export * from './algorithms/activity-analyzer';
 export * from './algorithms/challenge-phases';
 export * from './algorithms/reschedule';
 export * from './algorithms/overload-readout';
+export * from './algorithms/analytics-events';
 
 // Utils
 export * from './utils';

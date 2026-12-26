@@ -8,6 +8,7 @@ import { ChevronLeft, ChevronRight, Plus, Search, Clock, Camera, ScanBarcode } f
 import { useTheme } from '../theme/useTheme';
 import * as api from '../services/api';
 import * as foodLog from '../services/food-log';
+import { track } from '../services/analytics';
 import { foods as COMMON_FOODS } from '@fittrack/core/src/data/foods';
 import type { FoodItem, MealType } from '@fittrack/core';
 
@@ -68,6 +69,7 @@ export function FoodSearchScreen({ navigation, route }: { navigation: any; route
       carbs: food.carbsPer100g * factor,
       fat: food.fatPer100g * factor,
     });
+    track('food_logged', { method: 'search', meal });
     navigation.goBack();
   };
 

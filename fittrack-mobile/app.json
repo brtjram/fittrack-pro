@@ -24,7 +24,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.brtjram.fittrackpro",
-      "buildNumber": "36",
+      "buildNumber": "37",
       "config": {
         "usesNonExemptEncryption": false
       },
@@ -90,6 +90,8 @@
       "expo-font"
     ],
     "extra": {
+      "posthogKey": "phc_x59aSfZZWjyWzZLhooDDEKn8eB7dVVLRv8agEETjj2ut",
+      "posthogHost": "https://us.i.posthog.com",
       "eas": {
         "projectId": "7245cad8-04f3-485f-93ea-e933df52dd22"
       }

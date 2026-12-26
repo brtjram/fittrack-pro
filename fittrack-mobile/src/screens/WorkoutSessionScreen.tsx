@@ -13,6 +13,7 @@ import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
 import { Ring, SwipeToDelete } from '../components/ui';
 import * as api from '../services/api';
+import { track } from '../services/analytics';
 import { getExerciseById, getExercisesByMuscleGroup } from '@fittrack/core/data/exercises';
 import type { WorkoutSession, WorkoutSet, Exercise } from '@fittrack/core';
 
@@ -160,6 +161,7 @@ export function WorkoutSessionScreen({ route, navigation }: { route: any; naviga
     const duration = Math.max(1, Math.round((Date.now() - startTimeRef.current) / 60000));
     const finished = { ...session, completed: true, duration };
     await api.saveWorkout(finished);
+    if (!session.completed) track('workout_completed'); // Not when finishing an old one again.
     navigation.replace('WorkoutSummary', { sessionId: finished.sessionId });
   }, [session, navigation]);
 

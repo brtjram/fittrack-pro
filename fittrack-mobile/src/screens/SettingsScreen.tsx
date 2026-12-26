@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Alert, Linking, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, Alert, Linking, ActivityIndicator, StyleSheet, Switch } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Pencil, User, Target, Dumbbell, Ruler, Heart, Bell, Flame, Download,
-  ExternalLink, LogOut, ChevronLeft, Sparkles, Bot,
+  ExternalLink, LogOut, ChevronLeft, Sparkles, Bot, ChartColumn,
 } from 'lucide-react-native';
 import Constants from 'expo-constants';
 import { useTheme } from '../theme/useTheme';
@@ -13,6 +13,7 @@ import { Fonts } from '../theme/fonts';
 import { Avatar } from '../components/Avatar';
 import { SectionLabel, ListGroup, ListRow } from '../components/ui';
 import * as api from '../services/api';
+import { isAnalyticsOptedOut, setAnalyticsOptedOut, track } from '../services/analytics';
 import { getHealthKitStatus } from '../services/healthkit';
 import { calculateMacroTargets } from '@fittrack/core/src/algorithms/macro-calculator';
 import { applyAdaptiveAdjustment, calculateAdaptiveAdjustment, plannedPace } from '@fittrack/core';
@@ -58,6 +59,7 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
   const [healthStatus, setHealthStatus] = useState<{ enabled: boolean; lastSync: string | null }>({ enabled: false, lastSync: null });
   const [challenge, setChallenge] = useState<TransformationChallenge | null>(null);
   const [applying, setApplying] = useState(false);
+  const [shareUsage, setShareUsage] = useState<boolean | null>(null); // null: loading
 
   const load = useCallback(async () => {
     try {
@@ -80,6 +82,7 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { isAnalyticsOptedOut().then((optedOut) => setShareUsage(!optedOut)); }, []);
   useEffect(() => {
     const unsub = navigation.addListener('focus', () => { load(); refreshAvatar(); });
     return unsub;
@@ -102,12 +105,25 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
       }
       const updated = { ...p, nutritionTargetOverride: applyAdaptiveAdjustment(p, fresh, today) };
       await api.saveUserProfile(updated);
+      track('adaptive_plan_applied');
       setProfile(updated);
       setWeights(w);
     } catch (err) {
       Alert.alert('Could not apply', err instanceof Error ? err.message : 'Please try again.');
     } finally {
       setApplying(false);
+    }
+  };
+
+  const toggleShareUsage = async (share: boolean) => {
+    setShareUsage(share);
+    try {
+      await setAnalyticsOptedOut(!share);
+    } catch {
+      setShareUsage(!(await isAnalyticsOptedOut()));
+      Alert.alert('Could not save this setting', share
+        ? 'Usage analytics are still off. Please try again.'
+        : 'Usage analytics are off for now, but may turn back on when the app restarts. Please try again.');
     }
   };
 
@@ -257,8 +273,20 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
         />
         <ListRow colors={colors} icon={<Bot size={17} color={colors.mutedStrong} />} title="AI access" subtitle="Let your AI assistant read your data"
           onPress={() => navigation.navigate('AIAccess')} />
-        <ListRow colors={colors} icon={<Download size={17} color={colors.mutedStrong} />} title="Export my data" isLast
+        <ListRow colors={colors} icon={<Download size={17} color={colors.mutedStrong} />} title="Export my data"
           onPress={() => navigation.navigate('ExportData')} />
+        <ListRow colors={colors} icon={<ChartColumn size={17} color={colors.mutedStrong} />} title="Share usage analytics" chevron={false} isLast
+          subtitle="Shows us which features get used. Your health data, weight, food details, messages, name and email are never sent."
+          right={(
+            <Switch
+              value={shareUsage ?? false}
+              onValueChange={toggleShareUsage}
+              disabled={shareUsage === null}
+              accessibilityLabel="Share usage analytics"
+              trackColor={{ false: colors.surfaceInset, true: 'rgba(201,232,74,0.4)' }}
+              thumbColor={shareUsage ? colors.progress : colors.mutedForeground}
+            />
+          )} />
       </ListGroup>
 
       <View style={styles.sectionHeaderRow}><SectionLabel colors={colors}>About</SectionLabel></View>

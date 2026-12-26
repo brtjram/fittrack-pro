@@ -86,6 +86,10 @@ const threadService = await optional('src/lib/services/coach-thread-service.ts',
 class NextResponse extends Response {}
 export const auth = { userId: 'eval-user' };
 
+const analyticsEvents = await optional('packages/core/src/algorithms/analytics-events.ts');
+// Nothing is sent anywhere unless an eval replaces `capture`.
+export const analytics = { capture: async () => {} };
+
 export const route = await loadApp('src/app/api/chat/route.ts', {
   'next/server': { NextRequest: Request, NextResponse },
   '@anthropic-ai/sdk': { default: FakeAnthropic },
@@ -94,6 +98,8 @@ export const route = await loadApp('src/app/api/chat/route.ts', {
   '@/lib/algorithms/coach-thread': thread,
   '@/lib/algorithms/coach-narration': narration,
   '@/lib/services/coach-thread-service': threadService,
+  '@/lib/services/analytics-server': { captureServerEvent: (...args) => analytics.capture(...args) },
+  '@fittrack/core': analyticsEvents,
   '@/lib/services/coach-memory-service': {
     getRecentCoachMemories: async () => [],
     formatCoachMemoriesForPrompt: () => '',
@@ -101,7 +107,10 @@ export const route = await loadApp('src/app/api/chat/route.ts', {
   '@/lib/services/coach-actions-service': {
     formatCoachingNotes: () => '',
     saveCoachingInstructionsAction: unexpected('saveCoachingInstructionsAction'),
-    scheduleWorkoutPlanAction: unexpected('scheduleWorkoutPlanAction'),
+    scheduleWorkoutPlanAction: async (_userId, current) => {
+      if (!scenario.scheduled) throw new Error('Unexpected call to scheduleWorkoutPlanAction');
+      return { profile: current, ...scenario.scheduled };
+    },
     setNutritionTargetsAction: async (_userId, current, input) => ({
       profile: { ...current, nutritionTargetOverride: JSON.stringify(input) },
       resultText: `Targets set to ${input.calories} kcal.`,
@@ -124,6 +133,7 @@ export async function chat(messages, options = {}) {
   try {
     const response = await route.POST(new Request('http://localhost/api/chat', {
       method: 'POST',
+      headers: options.headers,
       body: JSON.stringify({ messages }),
     }));
     if (options.disconnect) {
