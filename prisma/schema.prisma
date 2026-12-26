@@ -31,6 +31,8 @@ model User {
   transformationChallenge TransformationChallenge?
   coachMemories           CoachMemory[]
   coachChatMessages       CoachChatMessage[]
+  aiQuotaCounters         AiQuotaCounter[]
+  aiUsageLogs             AiUsageLog[]
   apiTokens               ApiToken[]
   progressPhotos          ProgressPhoto[]
   avatar                  Avatar?
@@ -297,6 +299,44 @@ model CoachChatMessage {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt])
+}
+
+// Per-user AI rate-limit counters, one row per user/feature/UTC bucket
+// ("day:2026-12-25", "min:2026-12-25T20:56"). Old buckets are harmless
+// rows; see src/lib/services/ai-usage-service.ts.
+model AiQuotaCounter {
+  id        String   @id @default(cuid())
+  userId    String
+  feature   String   // 'coach' | 'food_ai'
+  bucket    String
+  count     Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, feature, bucket])
+  @@index([userId, bucket])
+}
+
+// One row per Anthropic API call: tokens and estimated cost, so spend is a
+// query instead of an invoice surprise. Queries in docs/ai-usage.md.
+model AiUsageLog {
+  id               String   @id @default(cuid())
+  userId           String
+  feature          String   // 'coach' | 'food_ai'
+  model            String
+  inputTokens      Int      @default(0)
+  outputTokens     Int      @default(0)
+  cacheReadTokens  Int      @default(0)
+  cacheWriteTokens Int      @default(0)
+  costUsd          Float    @default(0)
+  createdAt        DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
 }
 
 // Personal access tokens for connecting external MCP clients (Claude, ChatGPT, etc.)

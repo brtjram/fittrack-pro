@@ -18,6 +18,8 @@ import { modelContext, type ChatTurn } from '@/lib/algorithms/coach-thread';
 import { NarrationFilter, stripToolNarration } from '@/lib/algorithms/coach-narration';
 import { clearCoachThread, getCoachThread, saveCoachExchange } from '@/lib/services/coach-thread-service';
 import { captureServerEvent } from '@/lib/services/analytics-server';
+import { AI_MODEL, EMPTY_USAGE, mergeUsage, normalizeUsage, type AiUsageTokens } from '@/lib/algorithms/ai-usage';
+import { checkAiQuota, logAiUsage } from '@/lib/services/ai-usage-service';
 import { ANALYTICS_OPT_OUT_HEADER, type CoachTool } from '@fittrack/core';
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
@@ -206,21 +208,10 @@ function push(controller: ReadableStreamDefaultController<Uint8Array>, bytes: Ui
   }
 }
 
-async function handleChat(request: NextRequest, userId: string) {
-  const { messages: rawMessages } = await request.json() as { messages: ChatTurn[] };
-  const messages = modelContext(rawMessages);
-
-  const [profile, challenge, coachMemories] = await Promise.all([
-    prisma.fitnessProfile.findUnique({ where: { userId } }),
-    prisma.transformationChallenge.findUnique({ where: { userId } }),
-    getRecentCoachMemories(userId),
-  ]);
-
-  const todayDate = new Date().toISOString().split('T')[0];
-
-  let systemPrompt = `Today's date is ${todayDate}.
-
-You are a knowledgeable personal trainer and nutrition coach inside FitTrack Pro. Be concise, practical, and encouraging. Answer questions about workouts, nutrition, recovery, and fitness goals.
+// Static for every user and every request — sent as a cached system block
+// (see systemBlocks in handleChat). Anything per-user or per-day belongs in
+// the dynamic context block, never here, or the cache never hits.
+const COACH_SYSTEM_STATIC = `You are a knowledgeable personal trainer and nutrition coach inside FitTrack Pro. Be concise, practical, and encouraging. Answer questions about workouts, nutrition, recovery, and fitness goals.
 
 IMPORTANT: These tools make changes that actually take effect in the app, not just in conversation. Always use them (don't just describe the change in words) when the user's request matches:
 - save_coaching_instructions: user wants workout intensity/load/exercise changes to persist for future generated workouts.
@@ -233,16 +224,48 @@ Never narrate your tool use. Do not write things like "[Calling save_coaching_in
 
 You have long-term memory of this user from past sessions (below, if any exists). Actively use it: reference what's worked or hasn't, respect stated constraints without being asked again, and let outcomes from past changes inform new recommendations instead of starting from scratch each time.`;
 
+// Cache breakpoint on the last tool: tool definitions are part of the
+// cached prefix, ahead of the system blocks.
+const COACH_TOOLS: Anthropic.Tool[] = [
+  saveCoachingInstructionsTool,
+  scheduleWorkoutPlanTool,
+  setNutritionTargetsTool,
+  setAiCoachGoalTool,
+  { ...rememberInsightTool, cache_control: { type: 'ephemeral' } } as Anthropic.Tool,
+];
+
+async function handleChat(request: NextRequest, userId: string) {
+  // Per-user AI quota before any expensive work. The limit reply is a normal
+  // 200 coach message (not saved to the thread): the app renders non-200s
+  // as "HTTP 429", which is exactly the machinery feel we don't want.
+  const quota = await checkAiQuota(userId, 'coach');
+  if (!quota.allowed) {
+    return new Response(quota.message, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  }
+
+  const { messages: rawMessages } = await request.json() as { messages: ChatTurn[] };
+  const messages = modelContext(rawMessages);
+
+  const [profile, challenge, coachMemories] = await Promise.all([
+    prisma.fitnessProfile.findUnique({ where: { userId } }),
+    prisma.transformationChallenge.findUnique({ where: { userId } }),
+    getRecentCoachMemories(userId),
+  ]);
+
+  const todayDate = new Date().toISOString().split('T')[0];
+
+  let dynamicContext = `Today's date is ${todayDate}.`;
+
   const memoryContext = formatCoachMemoriesForPrompt(coachMemories);
   if (memoryContext) {
-    systemPrompt += `\n\nCoaching memory (accumulated across past sessions):\n${memoryContext}`;
+    dynamicContext += `\n\nCoaching memory (accumulated across past sessions):\n${memoryContext}`;
   }
 
   if (profile) {
-    systemPrompt += `\n\nUser profile: ${profile.name}, ${profile.age}yo ${profile.gender}, ${profile.currentWeightLbs}lbs, goal: ${profile.goal}, experience: ${profile.experienceLevel}, split: ${profile.preferredSplit}.`;
+    dynamicContext += `\n\nUser profile: ${profile.name}, ${profile.age}yo ${profile.gender}, ${profile.currentWeightLbs}lbs, goal: ${profile.goal}, experience: ${profile.experienceLevel}, split: ${profile.preferredSplit}.`;
 
     if (profile.goal === 'ai_coach') {
-      systemPrompt += profile.aiCoachGoal
+      dynamicContext += profile.aiCoachGoal
         ? `\n\nAI Coach Mode is active. The user's stated goal: "${profile.aiCoachGoal}". This goal — not a generic fat_loss/muscle_gain/recomp preset — is the source of truth for their nutrition and training. In this mode you own the training split and daily step target — the app doesn't ask the user to pick them, so set them yourself via schedule_workout_plan's split and stepTarget parameters based on what the goal actually needs, and add cardio/movement sessions on top of the split (schedule_workout_plan's cardioSessions) when appropriate. If they haven't been given concrete daily/weekly targets yet, or the goal has changed, use set_nutrition_targets and schedule_workout_plan (and save_coaching_instructions for training style changes) to translate it into real numbers now, then explain your reasoning briefly. Revisit and adjust these targets as the user reports progress, adherence, or a change in the goal — that's the point of this mode.`
         : `\n\nAI Coach Mode is active, but no goal description has been saved yet. Ask what the user is training for, then call set_ai_coach_goal with a concise summary, and immediately follow up with set_nutrition_targets and schedule_workout_plan to turn it into concrete daily/weekly targets.`;
     }
@@ -252,7 +275,7 @@ You have long-term memory of this user from past sessions (below, if any exists)
         const notes: CoachingNotes = JSON.parse(profile.coachingNotes);
         const formatted = formatCoachingNotes(notes);
         if (formatted) {
-          systemPrompt += `\n\nActive coaching preferences (saved from previous sessions):\n- ${formatted}`;
+          dynamicContext += `\n\nActive coaching preferences (saved from previous sessions):\n- ${formatted}`;
         }
       } catch {
         // ignore parse errors
@@ -262,12 +285,12 @@ You have long-term memory of this user from past sessions (below, if any exists)
     if (profile.nutritionTargetOverride) {
       const formatted = formatNutritionOverride(profile.nutritionTargetOverride);
       if (formatted) {
-        systemPrompt += `\n\nActive nutrition target override (saved from previous sessions): ${formatted}`;
+        dynamicContext += `\n\nActive nutrition target override (saved from previous sessions): ${formatted}`;
       }
     }
 
     if (profile.trackCycle && profile.lastPeriodDate && profile.cycleLength) {
-      systemPrompt += `\n\nMenstrual cycle: ${getCyclePhase(profile.lastPeriodDate, profile.cycleLength)}. Factor this into training and recovery recommendations.`;
+      dynamicContext += `\n\nMenstrual cycle: ${getCyclePhase(profile.lastPeriodDate, profile.cycleLength)}. Factor this into training and recovery recommendations.`;
     }
   }
 
@@ -277,13 +300,21 @@ You have long-term memory of this user from past sessions (below, if any exists)
     const weightLost = challenge.startWeightLbs - (profile?.currentWeightLbs ?? challenge.startWeightLbs);
     const lastEntry = weeklyData[weeklyData.length - 1];
     const avgSteps = lastEntry?.avgDailySteps;
-    systemPrompt += `\n\nTransformation Challenge: Active (Week ${challenge.currentWeek}/12, Phase ${phase.phase}: ${phase.label})
+    dynamicContext += `\n\nTransformation Challenge: Active (Week ${challenge.currentWeek}/12, Phase ${phase.phase}: ${phase.label})
 - Started: ${challenge.startDate}, Start weight: ${challenge.startWeightLbs}lbs, Target: ${challenge.targetWeightLbs}lbs
 - Progress: ${weightLost > 0 ? `-${weightLost.toFixed(1)}` : `+${Math.abs(weightLost).toFixed(1)}`}lbs so far${avgSteps ? `, last week avg ${avgSteps.toLocaleString()} steps/day` : ''}
 - Phase ${phase.phase} focus: ${phase.desc} Current targets: ~${phase.targets.calorieDeficit} cal deficit, ${phase.targets.steps.toLocaleString()} steps/day, ${phase.targets.workoutsPerWeek} workouts/week.
 - The current phase's nutrition, step target, and weekly workouts are already applied automatically (goal is set to "challenge", targets update whenever the challenge advances a week) — you don't need to call schedule_workout_plan/set_nutrition_targets for routine phase progression. Only use those tools if the user explicitly asks you to deviate from the phase plan (e.g. an injury, a missed week, wanting a different split).
 - Tailor all advice to the transformation challenge. Prioritize fat loss while protecting muscle.`;
   }
+
+  // Cached static prefix + uncached per-user context. The breakpoint sits
+  // on the static block, so tools + static instructions are read from cache
+  // ($0.10/M) instead of re-billed ($2/M) on every call.
+  const systemBlocks: Anthropic.TextBlockParam[] = [
+    { type: 'text', text: COACH_SYSTEM_STATIC, cache_control: { type: 'ephemeral' } },
+    { type: 'text', text: dynamicContext },
+  ];
 
   // First pass: check if this message likely asks for a persisted change
   const lastUserMessage = messages[messages.length - 1];
@@ -304,13 +335,14 @@ You have long-term memory of this user from past sessions (below, if any exists)
   if (mightHaveInstructions) {
     // Run with tools to potentially persist changes
     const toolResponse = await client.messages.create({
-      model: 'claude-sonnet-4-6',
+      model: AI_MODEL,
       max_tokens: 1024,
-      system: systemPrompt,
+      system: systemBlocks,
       messages,
-      tools: [saveCoachingInstructionsTool, scheduleWorkoutPlanTool, setNutritionTargetsTool, setAiCoachGoalTool, rememberInsightTool],
+      tools: COACH_TOOLS,
       tool_choice: { type: 'auto' },
     });
+    void logAiUsage({ userId, feature: 'coach', usage: normalizeUsage(toolResponse.usage) });
 
     const toolUseBlocks = toolResponse.content.filter(
       (block): block is Anthropic.ToolUseBlock => block.type === 'tool_use'
@@ -422,9 +454,9 @@ You have long-term memory of this user from past sessions (below, if any exists)
       ];
 
       const followUp = client.messages.stream({
-        model: 'claude-sonnet-4-6',
+        model: AI_MODEL,
         max_tokens: 1024,
-        system: systemPrompt,
+        system: systemBlocks,
         messages: messagesWithTool,
       });
 
@@ -479,7 +511,10 @@ You have long-term memory of this user from past sessions (below, if any exists)
             // Safety net behind the system prompt: "[Calling ...]" tool
             // narration never reaches the user or the stored thread.
             const narration = new NarrationFilter();
+            let usage: AiUsageTokens = EMPTY_USAGE;
             for await (const chunk of followUp) {
+              if (chunk.type === 'message_start') usage = mergeUsage(usage, normalizeUsage(chunk.message.usage));
+              if (chunk.type === 'message_delta') usage = mergeUsage(usage, normalizeUsage(chunk.usage));
               if (chunk.type === 'content_block_delta' && chunk.delta.type === 'text_delta') {
                 const clean = narration.push(chunk.delta.text);
                 reply += clean;
@@ -490,6 +525,7 @@ You have long-term memory of this user from past sessions (below, if any exists)
             reply += tail;
             if (tail) push(controller, encoder.encode(tail));
             await saveReply(reply);
+            void logAiUsage({ userId, feature: 'coach', usage });
           } catch (err) {
             console.error('[api/chat] Follow-up stream failed:', err);
             push(controller, encoder.encode('\n\nSorry, I hit a snag finishing that reply.'));
@@ -515,9 +551,9 @@ You have long-term memory of this user from past sessions (below, if any exists)
 
   // Normal streaming path (no persisted changes detected)
   const stream = client.messages.stream({
-    model: 'claude-sonnet-4-6',
+    model: AI_MODEL,
     max_tokens: 1024,
-    system: systemPrompt,
+    system: systemBlocks,
     messages,
   });
 
@@ -528,7 +564,10 @@ You have long-term memory of this user from past sessions (below, if any exists)
       try {
         let reply = '';
         const narration = new NarrationFilter();
+        let usage: AiUsageTokens = EMPTY_USAGE;
         for await (const chunk of stream) {
+          if (chunk.type === 'message_start') usage = mergeUsage(usage, normalizeUsage(chunk.message.usage));
+          if (chunk.type === 'message_delta') usage = mergeUsage(usage, normalizeUsage(chunk.usage));
           if (chunk.type === 'content_block_delta' && chunk.delta.type === 'text_delta') {
             const clean = narration.push(chunk.delta.text);
             reply += clean;
@@ -539,6 +578,7 @@ You have long-term memory of this user from past sessions (below, if any exists)
         reply += tail;
         if (tail) push(controller, encoder.encode(tail));
         await saveReply(reply);
+        void logAiUsage({ userId, feature: 'coach', usage });
       } catch (err) {
         console.error('[api/chat] Stream failed:', err);
         push(controller,encoder.encode('\n\nSorry, I hit a snag processing that. Mind trying again?'));

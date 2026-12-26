@@ -124,8 +124,11 @@ describe(`tool narration: streaming [${TARGET}]`, () => {
 describe(`tool narration: the route [${TARGET}]`, () => {
   it('the system prompt forbids narrating tool use', async () => {
     const { requests } = await chat(say('thanks'));
-    assert.match(requests[0].system, /Never narrate your tool use/);
-    assert.match(requests[0].system, /\[Calling save_coaching_instructions/);
+    const system = Array.isArray(requests[0].system)
+      ? requests[0].system.map((b) => b.text).join('\n')
+      : requests[0].system;
+    assert.match(system, /Never narrate your tool use/);
+    assert.match(system, /\[Calling save_coaching_instructions/);
   });
 
   it('streamed replies are cleaned before the client and the thread see them', async () => {

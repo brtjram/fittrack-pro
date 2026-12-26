@@ -31,6 +31,7 @@ tested shows up as a failure, not a skip.
 | `reschedule` | Move a planned workout: empty day, swap, stack, refusals, retries, auth | Runs the real `reschedule.ts`, and the real `api.ts` against the real workouts route with a fake database; static check of the Train tab |
 | `overload-readout` | "Am I progressively overloading?": classification, next step, which sessions count, sleep and protein note | Runs the real `overload-readout.ts`; static check of the two screens |
 | `analytics` | Usage analytics: no health values, text or identity sent, opt-out, no key, id only, PostHog failures never reach the user | Runs the real `analytics-events.ts`, `analytics-client.ts`, `analytics.ts`, `analytics-server.ts` and chat route with a fake PostHog client and fetch; static check of the call sites, Profile switch and docs table. The PostHog SDK itself isn't run |
+| `ai-usage` | AI cost/abuse controls: per-user quotas (50/day, 10/min), usage logging with cost, model bump, prompt-cache structure | Runs the real `ai-usage.ts`, `ai-usage-service.ts` and chat route with in-memory tables and fake Anthropic; static check of food routes/service, schema, migration and spend docs |
 | `apple-health-scroll` | Apple Health history didn't scroll | Static check of the screen source |
 
 ## Which branch has which fix
