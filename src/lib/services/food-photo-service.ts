@@ -29,6 +29,11 @@ function isSupportedMediaType(mediaType: string): mediaType is SupportedMediaTyp
 
 const logFoodItemsTool: Anthropic.Tool = {
   name: 'log_food_items',
+  // Strict schema (additionalProperties: false on every object) is the
+  // Sonnet 5.6 replacement for forced tool use: that model rejects
+  // tool_choice {type:'tool'|'any'} with a 400, so calls use 'auto' and
+  // rely on the system prompt + this schema + one retry (runFoodAnalysis).
+  strict: true,
   // Tool schema is part of the cached prefix (see system blocks below).
   cache_control: { type: 'ephemeral' },
   description: 'Report every distinct food or drink item visible in the photo with an estimated portion and macros.',
@@ -55,6 +60,7 @@ const logFoodItemsTool: Anthropic.Tool = {
             },
           },
           required: ['name', 'servingDescription', 'servingSizeG', 'calories', 'protein', 'carbs', 'fat', 'confidence'],
+          additionalProperties: false,
         },
       },
       notes: {
@@ -63,13 +69,57 @@ const logFoodItemsTool: Anthropic.Tool = {
       },
     },
     required: ['items'],
+    additionalProperties: false,
   },
 };
 
+
+/**
+ * One estimation call. Sonnet 5.6 always thinks and rejects forced tool
+ * use, so: tool_choice 'auto', max_tokens sized for thinking + the tool
+ * call, and a single retry with an explicit reminder if the model answers
+ * in text instead of calling log_food_items.
+ */
+async function runFoodAnalysis(
+  userId: string,
+  systemText: string,
+  content: Anthropic.MessageParam['content'],
+  failureMessage: string,
+): Promise<PhotoAnalysisResult> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const messages: Anthropic.MessageParam[] = [{ role: 'user', content }];
+    if (attempt === 1) {
+      messages.push({
+        role: 'user',
+        content: 'You must report the estimate by calling the log_food_items tool. Do not reply with text.',
+      });
+    }
+    const response = await client.messages.create({
+      model: AI_MODEL,
+      max_tokens: 4096,
+      system: [{ type: 'text', cache_control: { type: 'ephemeral' }, text: systemText }],
+      messages,
+      tools: [logFoodItemsTool],
+      tool_choice: { type: 'auto' },
+    });
+
+    void logAiUsage({ userId, feature: 'food_ai', usage: normalizeUsage(response.usage) });
+
+    const toolUse = response.content.find(
+      (block): block is Anthropic.ToolUseBlock => block.type === 'tool_use' && block.name === 'log_food_items',
+    );
+    if (toolUse) {
+      const input = toolUse.input as PhotoAnalysisResult;
+      return { items: input.items ?? [], notes: input.notes };
+    }
+  }
+  throw new Error(failureMessage);
+}
+
 /**
  * Sends a food photo (and optional description) to Claude vision and returns
- * structured per-item macro estimates via forced tool use, so the response
- * is always parseable rather than free text.
+ * structured per-item macro estimates via the log_food_items tool, so the
+ * response is parseable rather than free text.
  */
 export async function analyzeFoodPhoto(
   userId: string,
@@ -85,38 +135,18 @@ export async function analyzeFoodPhoto(
     ? `Identify the food/drink items in this photo and estimate their macros. Additional context from the user: "${description}"`
     : 'Identify the food/drink items in this photo and estimate their macros.';
 
-  const response = await client.messages.create({
-    model: AI_MODEL,
-    max_tokens: 1500,
-    system: [{ type: 'text', cache_control: { type: 'ephemeral' }, text: 'You are a nutrition estimation assistant. Look carefully at portion sizes relative to plates/utensils/hands for scale, account for visible oil/sauce/dressing, and prefer realistic home/restaurant portions over exact lab measurements — these are estimates, not lab analysis. Always call log_food_items with your best estimate rather than refusing, even if visibility is imperfect; use low confidence and the notes field for genuine uncertainty.' }],
-    messages: [
+  return runFoodAnalysis(
+    userId,
+    'You are a nutrition estimation assistant. Look carefully at portion sizes relative to plates/utensils/hands for scale, account for visible oil/sauce/dressing, and prefer realistic home/restaurant portions over exact lab measurements — these are estimates, not lab analysis. Always call log_food_items with your best estimate rather than refusing, even if visibility is imperfect; use low confidence and the notes field for genuine uncertainty. Never reply with text instead of calling the tool.',
+    [
       {
-        role: 'user',
-        content: [
-          {
-            type: 'image',
-            source: { type: 'base64', media_type: mediaType, data: base64Image },
-          },
-          { type: 'text', text: promptText },
-        ],
+        type: 'image',
+        source: { type: 'base64', media_type: mediaType, data: base64Image },
       },
+      { type: 'text', text: promptText },
     ],
-    tools: [logFoodItemsTool],
-    tool_choice: { type: 'tool', name: 'log_food_items' },
-  });
-
-  void logAiUsage({ userId, feature: 'food_ai', usage: normalizeUsage(response.usage) });
-
-  const toolUse = response.content.find(
-    (block): block is Anthropic.ToolUseBlock => block.type === 'tool_use' && block.name === 'log_food_items',
+    'Could not analyze this photo — no food items were identified.',
   );
-
-  if (!toolUse) {
-    throw new Error('Could not analyze this photo — no food items were identified.');
-  }
-
-  const input = toolUse.input as PhotoAnalysisResult;
-  return { items: input.items ?? [], notes: input.notes };
 }
 
 /**
@@ -124,27 +154,10 @@ export async function analyzeFoodPhoto(
  * only (no image) — for logging food by typing/dictating what was eaten.
  */
 export async function analyzeFoodDescription(userId: string, description: string): Promise<PhotoAnalysisResult> {
-  const response = await client.messages.create({
-    model: AI_MODEL,
-    max_tokens: 1500,
-    system: [{ type: 'text', cache_control: { type: 'ephemeral' }, text: 'You are a nutrition estimation assistant. The user will describe, in their own words, food or drink they ate — parse out each distinct item, infer realistic portions from any quantities/units they give (or a reasonable default serving if they give none), and account for stated cooking method/sauces/oil. Prefer realistic home/restaurant portions over exact lab measurements — these are estimates, not lab analysis. Always call log_food_items with your best estimate rather than refusing; use low confidence and the notes field for genuine ambiguity (e.g. no portion given, unclear ingredient).' }],
-    messages: [
-      { role: 'user', content: `Identify the food/drink items in this description and estimate their macros: "${description}"` },
-    ],
-    tools: [logFoodItemsTool],
-    tool_choice: { type: 'tool', name: 'log_food_items' },
-  });
-
-  void logAiUsage({ userId, feature: 'food_ai', usage: normalizeUsage(response.usage) });
-
-  const toolUse = response.content.find(
-    (block): block is Anthropic.ToolUseBlock => block.type === 'tool_use' && block.name === 'log_food_items',
+  return runFoodAnalysis(
+    userId,
+    'You are a nutrition estimation assistant. The user will describe, in their own words, food or drink they ate — parse out each distinct item, infer realistic portions from any quantities/units they give (or a reasonable default serving if they give none), and account for stated cooking method/sauces/oil. Prefer realistic home/restaurant portions over exact lab measurements — these are estimates, not lab analysis. Always call log_food_items with your best estimate rather than refusing; use low confidence and the notes field for genuine ambiguity (e.g. no portion given, unclear ingredient). Never reply with text instead of calling the tool.',
+    `Identify the food/drink items in this description and estimate their macros: "${description}"`,
+    'Could not identify any food items in that description.',
   );
-
-  if (!toolUse) {
-    throw new Error('Could not identify any food items in that description.');
-  }
-
-  const input = toolUse.input as PhotoAnalysisResult;
-  return { items: input.items ?? [], notes: input.notes };
 }

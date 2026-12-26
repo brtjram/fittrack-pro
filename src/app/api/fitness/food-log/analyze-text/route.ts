@@ -28,6 +28,8 @@ export async function POST(request: NextRequest) {
     const result = await analyzeFoodDescription(userId, description.trim());
     return NextResponse.json(result);
   } catch (err) {
+    // Log server-side: a silent 500 here once hid a model-migration break.
+    console.error('[food-log/analyze-text]', err);
     return NextResponse.json({ error: err instanceof Error ? err.message : 'Could not analyze that description.' }, { status: 500 });
   }
 }

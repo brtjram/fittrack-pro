@@ -236,7 +236,8 @@ describe(`ai quotas + caching: food analysis and migration [${TARGET}]`, () => {
     assert.match(source, /model: AI_MODEL/);
     assert.doesNotMatch(source, /claude-sonnet-4-6/);
     assert.match(source, /cache_control: \{ type: 'ephemeral' \}/);
-    assert.equal(source.match(/logAiUsage\(\{ userId, feature: 'food_ai'/g)?.length, 2);
+    // Shared runFoodAnalysis runner logs once per attempt (incl. retry).
+    assert.equal(source.match(/logAiUsage\(\{ userId, feature: 'food_ai'/g)?.length, 1);
     assert.match(source, /analyzeFoodPhoto\(\s*userId: string/);
     assert.match(source, /analyzeFoodDescription\(userId: string/);
   });
