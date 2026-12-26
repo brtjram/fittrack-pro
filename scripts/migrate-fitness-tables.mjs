@@ -214,6 +214,38 @@ const statements = [
   )`,
 
   `CREATE INDEX IF NOT EXISTS "CoachChatMessage_userId_createdAt_idx" ON "CoachChatMessage"("userId", "createdAt")`,
+
+  // Added for per-user AI quotas + Anthropic usage logging (scale item 22).
+  `CREATE TABLE IF NOT EXISTS "AiQuotaCounter" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "userId" TEXT NOT NULL,
+    "feature" TEXT NOT NULL,
+    "bucket" TEXT NOT NULL,
+    "count" INTEGER NOT NULL DEFAULT 0,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "AiQuotaCounter_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+  )`,
+
+  `CREATE UNIQUE INDEX IF NOT EXISTS "AiQuotaCounter_userId_feature_bucket_key" ON "AiQuotaCounter"("userId", "feature", "bucket")`,
+  `CREATE INDEX IF NOT EXISTS "AiQuotaCounter_userId_bucket_idx" ON "AiQuotaCounter"("userId", "bucket")`,
+
+  `CREATE TABLE IF NOT EXISTS "AiUsageLog" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "userId" TEXT NOT NULL,
+    "feature" TEXT NOT NULL,
+    "model" TEXT NOT NULL,
+    "inputTokens" INTEGER NOT NULL DEFAULT 0,
+    "outputTokens" INTEGER NOT NULL DEFAULT 0,
+    "cacheReadTokens" INTEGER NOT NULL DEFAULT 0,
+    "cacheWriteTokens" INTEGER NOT NULL DEFAULT 0,
+    "costUsd" REAL NOT NULL DEFAULT 0,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "AiUsageLog_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+  )`,
+
+  `CREATE INDEX IF NOT EXISTS "AiUsageLog_userId_createdAt_idx" ON "AiUsageLog"("userId", "createdAt")`,
+  `CREATE INDEX IF NOT EXISTS "AiUsageLog_createdAt_idx" ON "AiUsageLog"("createdAt")`,
 ];
 
 async function migrate() {

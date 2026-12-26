@@ -1,4 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { AI_MODEL, normalizeUsage } from '@/lib/algorithms/ai-usage';
+import { logAiUsage } from '@/lib/services/ai-usage-service';
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
@@ -27,6 +29,8 @@ function isSupportedMediaType(mediaType: string): mediaType is SupportedMediaTyp
 
 const logFoodItemsTool: Anthropic.Tool = {
   name: 'log_food_items',
+  // Tool schema is part of the cached prefix (see system blocks below).
+  cache_control: { type: 'ephemeral' },
   description: 'Report every distinct food or drink item visible in the photo with an estimated portion and macros.',
   input_schema: {
     type: 'object' as const,
@@ -68,6 +72,7 @@ const logFoodItemsTool: Anthropic.Tool = {
  * is always parseable rather than free text.
  */
 export async function analyzeFoodPhoto(
+  userId: string,
   base64Image: string,
   mediaType: string,
   description?: string,
@@ -81,9 +86,9 @@ export async function analyzeFoodPhoto(
     : 'Identify the food/drink items in this photo and estimate their macros.';
 
   const response = await client.messages.create({
-    model: 'claude-sonnet-4-6',
+    model: AI_MODEL,
     max_tokens: 1500,
-    system: 'You are a nutrition estimation assistant. Look carefully at portion sizes relative to plates/utensils/hands for scale, account for visible oil/sauce/dressing, and prefer realistic home/restaurant portions over exact lab measurements — these are estimates, not lab analysis. Always call log_food_items with your best estimate rather than refusing, even if visibility is imperfect; use low confidence and the notes field for genuine uncertainty.',
+    system: [{ type: 'text', cache_control: { type: 'ephemeral' }, text: 'You are a nutrition estimation assistant. Look carefully at portion sizes relative to plates/utensils/hands for scale, account for visible oil/sauce/dressing, and prefer realistic home/restaurant portions over exact lab measurements — these are estimates, not lab analysis. Always call log_food_items with your best estimate rather than refusing, even if visibility is imperfect; use low confidence and the notes field for genuine uncertainty.' }],
     messages: [
       {
         role: 'user',
@@ -99,6 +104,8 @@ export async function analyzeFoodPhoto(
     tools: [logFoodItemsTool],
     tool_choice: { type: 'tool', name: 'log_food_items' },
   });
+
+  void logAiUsage({ userId, feature: 'food_ai', usage: normalizeUsage(response.usage) });
 
   const toolUse = response.content.find(
     (block): block is Anthropic.ToolUseBlock => block.type === 'tool_use' && block.name === 'log_food_items',
@@ -116,17 +123,19 @@ export async function analyzeFoodPhoto(
  * Same estimation path as analyzeFoodPhoto but from a plain-text description
  * only (no image) — for logging food by typing/dictating what was eaten.
  */
-export async function analyzeFoodDescription(description: string): Promise<PhotoAnalysisResult> {
+export async function analyzeFoodDescription(userId: string, description: string): Promise<PhotoAnalysisResult> {
   const response = await client.messages.create({
-    model: 'claude-sonnet-4-6',
+    model: AI_MODEL,
     max_tokens: 1500,
-    system: 'You are a nutrition estimation assistant. The user will describe, in their own words, food or drink they ate — parse out each distinct item, infer realistic portions from any quantities/units they give (or a reasonable default serving if they give none), and account for stated cooking method/sauces/oil. Prefer realistic home/restaurant portions over exact lab measurements — these are estimates, not lab analysis. Always call log_food_items with your best estimate rather than refusing; use low confidence and the notes field for genuine ambiguity (e.g. no portion given, unclear ingredient).',
+    system: [{ type: 'text', cache_control: { type: 'ephemeral' }, text: 'You are a nutrition estimation assistant. The user will describe, in their own words, food or drink they ate — parse out each distinct item, infer realistic portions from any quantities/units they give (or a reasonable default serving if they give none), and account for stated cooking method/sauces/oil. Prefer realistic home/restaurant portions over exact lab measurements — these are estimates, not lab analysis. Always call log_food_items with your best estimate rather than refusing; use low confidence and the notes field for genuine ambiguity (e.g. no portion given, unclear ingredient).' }],
     messages: [
       { role: 'user', content: `Identify the food/drink items in this description and estimate their macros: "${description}"` },
     ],
     tools: [logFoodItemsTool],
     tool_choice: { type: 'tool', name: 'log_food_items' },
   });
+
+  void logAiUsage({ userId, feature: 'food_ai', usage: normalizeUsage(response.usage) });
 
   const toolUse = response.content.find(
     (block): block is Anthropic.ToolUseBlock => block.type === 'tool_use' && block.name === 'log_food_items',
