@@ -50,6 +50,8 @@ function handleAuthDeepLink(url: string, loginWithToken: (token: string, user: a
   if (!/:\/\/auth\/?$/.test(path)) return;
   const { token, id, name = '', email = '' } = parseAuthDeepLinkParams(url);
   if (token && id) {
+    // Web Google flow returning via deep link.
+    track('login_completed', { method: 'google' });
     loginWithToken(token, { id, name, email });
   }
 }

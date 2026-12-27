@@ -33,7 +33,9 @@ export interface AppAnalyticsEvents {
   avatar_updated: { action: 'set' | 'removed' };
   adaptive_plan_applied: NoProps;
   analytics_opt_out_changed: { opted_out: boolean };
-  login_completed: { method: 'apple' | 'google' | 'email' };
+  login_started: { method: 'apple' | 'google' | 'email' };
+  login_completed: { method: 'apple' | 'google' | 'email'; is_new_user?: boolean };
+  login_failed: { method: 'apple' | 'google' | 'email'; reason: 'cancelled' | 'invalid_credentials' | 'account_exists' | 'unavailable' | 'network' | 'unknown' };
 }
 
 export interface ServerAnalyticsEvents {
@@ -78,7 +80,9 @@ export const ANALYTICS_EVENTS: Checks = {
   avatar_updated: { action: oneOf('set', 'removed') },
   adaptive_plan_applied: {},
   analytics_opt_out_changed: { opted_out: isBoolean },
-  login_completed: { method: oneOf('apple', 'google', 'email') },
+  login_started: { method: oneOf('apple', 'google', 'email') },
+  login_completed: { method: oneOf('apple', 'google', 'email'), is_new_user: isBoolean },
+  login_failed: { method: oneOf('apple', 'google', 'email'), reason: oneOf('cancelled', 'invalid_credentials', 'account_exists', 'unavailable', 'network', 'unknown') },
   coach_tool_outcome: {
     tool: oneOf(
       'save_coaching_instructions', 'schedule_workout_plan', 'set_nutrition_targets',

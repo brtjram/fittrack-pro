@@ -52,19 +52,21 @@ export function LoginScreen() {
       const idToken = googleResponse.params.id_token;
       if (!idToken) {
         setGoogleLoading(false);
+        track('login_failed', { method: 'google', reason: 'unknown' });
         setError('Google sign-in did not return a token. Please try again.');
         return;
       }
       exchangeGoogleIdToken(idToken)
         .then(async (result) => {
-          track('login_completed', { method: 'google' });
+          track('login_completed', { method: 'google', is_new_user: result.isNewUser });
           await loginWithToken(result.token, result.user);
         })
-        .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Google sign-in failed.'))
+        .catch((e: unknown) => { track('login_failed', { method: 'google', reason: 'unknown' }); setError(e instanceof Error ? e.message : 'Google sign-in failed.'); })
         .finally(() => setGoogleLoading(false));
     } else {
       // Dismissed or failed in the browser sheet: back to the form quietly.
       setGoogleLoading(false);
+      track('login_failed', { method: 'google', reason: googleResponse.type === 'error' ? 'unknown' : 'cancelled' });
       if (googleResponse.type === 'error') {
         setError('Google sign-in failed. Please try again.');
       }
@@ -83,12 +85,14 @@ export function LoginScreen() {
     if (mode === 'signup' && password.length < 8) { setError('Password must be at least 8 characters.'); return; }
 
     setError('');
+    track('login_started', { method: 'email' });
     setLoading(true);
     try {
       if (mode === 'signup') await registerUser(name.trim(), email, password);
       await login(email, password);
-      track('login_completed', { method: 'email' });
+      track('login_completed', { method: 'email', is_new_user: mode === 'signup' });
     } catch (e: unknown) {
+      track('login_failed', { method: 'email', reason: e instanceof Error && e.message.includes('already exists') ? 'account_exists' : 'invalid_credentials' });
       if (mode === 'signup' && e instanceof Error && e.message.includes('already exists')) {
         setError('An account with this email already exists. Try signing in instead.');
       } else {
@@ -101,11 +105,13 @@ export function LoginScreen() {
 
   const handleGoogleSignIn = () => {
     setError('');
+    track('login_started', { method: 'google' });
     if (!googleConfigured()) {
       // Native Google needs an iOS OAuth client id (app.json extra); until
       // it is configured, keep the existing web flow.
       setGoogleLoading(true);
       Linking.openURL(`${API_BASE}/mobile-auth`).catch(() => {
+        track('login_failed', { method: 'google', reason: 'unavailable' });
         setError('Could not open Google sign-in. Please try again.');
         setGoogleLoading(false);
       });
@@ -114,6 +120,7 @@ export function LoginScreen() {
     }
     setGoogleLoading(true);
     promptGoogle().catch(() => {
+      track('login_failed', { method: 'google', reason: 'unavailable' });
       setGoogleLoading(false);
       setError('Could not open Google sign-in. Please try again.');
     });
@@ -121,17 +128,21 @@ export function LoginScreen() {
 
   const handleAppleSignIn = async () => {
     setError('');
+    track('login_started', { method: 'apple' });
     setAppleLoading(true);
     try {
       const outcome = await signInWithApple();
       if (outcome.status === 'signed_in') {
-        track('login_completed', { method: 'apple' });
+        track('login_completed', { method: 'apple', is_new_user: outcome.result.isNewUser });
         await loginWithToken(outcome.result.token, outcome.result.user);
       } else if (outcome.status === 'unconfigured') {
+        track('login_failed', { method: 'apple', reason: 'unavailable' });
         setError('Sign in with Apple is not available on this device.');
+      } else {
+        track('login_failed', { method: 'apple', reason: 'cancelled' });
       }
-      // cancelled: user dismissed the sheet, stay quiet.
     } catch (e: unknown) {
+      track('login_failed', { method: 'apple', reason: 'unknown' });
       setError(e instanceof Error ? e.message : 'Apple sign-in failed. Please try again.');
     } finally {
       setAppleLoading(false);
