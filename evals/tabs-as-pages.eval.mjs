@@ -61,10 +61,11 @@ describe(`each one is a registered page (static) [${TARGET}]`, () => {
     });
   }
 
-  it('the tab bar has Today, Train, Log, Coach, Food and Progress', () => {
-    // Coach rejoined the bar in item 28 (Dec 2026 user study: users
-    // couldn't find it behind the floating bubble).
-    assert.deepEqual([...screensOf('Tab').keys()], ['Today', 'Train', 'Log', 'Coach', 'Food', 'Progress']);
+  it('the tab bar still has Today, Train, Log, Food and Progress', () => {
+    // Five slots, Log FAB centered. A Coach tab shipped in build 40
+    // (item 28) and was reverted the same day for bar symmetry; the orange
+    // Ask Coach pill carries coach discoverability instead.
+    assert.deepEqual([...screensOf('Tab').keys()], ['Today', 'Train', 'Log', 'Food', 'Progress']);
   });
 
   it('pages without a header have their own way back', () => {

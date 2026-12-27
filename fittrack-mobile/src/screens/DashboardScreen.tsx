@@ -427,13 +427,14 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
         )}
       </TouchableOpacity>
 
-      {/* Coach entry card — Coach has its tab back (Dec 2026 study), and
-          this card stays as the contextual way in from Today: real insight
-          text plus a clear "ask anything" affordance. */}
+      {/* Coach entry card — with no Coach tab (five-slot bar, Log FAB
+          centered), this card plus the orange Ask Coach pill carry coach
+          discoverability from Today: real insight text plus a clear
+          "ask anything" affordance. */}
       <TouchableOpacity
         style={[styles.coachCard, { backgroundColor: colors.surface }]}
         activeOpacity={0.8}
-        onPress={() => { track('coach_entry_tapped', { source: 'today_card' }); navigation.navigate('Coach'); }}
+        onPress={() => { track('coach_entry_tapped', { source: 'today_card' }); navigation.getParent()?.navigate('Coach'); }}
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -457,7 +458,7 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
         </Text>
       </TouchableOpacity>
     </ScrollView>
-    <CoachBubble colors={colors} onPress={() => { track('coach_entry_tapped', { source: 'bubble' }); navigation.navigate('Coach'); }} />
+    <CoachBubble colors={colors} onPress={() => { track('coach_entry_tapped', { source: 'bubble' }); navigation.getParent()?.navigate('Coach'); }} />
     </View>
   );
 }

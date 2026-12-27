@@ -209,7 +209,7 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
         <TouchableOpacity onPress={() => navigation.goBack()} style={[styles.circleBtn, { backgroundColor: colors.surface }]}>
           <ChevronLeft size={19} color={colors.ink} />
         </TouchableOpacity>
-        <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.ink, flex: 1, marginLeft: 12 }}>Apple Health</Text>
+        <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.ink, flex: 1, marginLeft: 12 }}>{Platform.OS === 'ios' ? 'Apple Health' : 'Health Connect'}</Text>
       </View>
 
       <ScrollView contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 40 }}>
@@ -221,7 +221,10 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
             <Text style={{ fontFamily: Fonts.serif, fontSize: 24, color: colors.ink }}>{status.enabled ? 'Connected' : 'Not connected'}</Text>
             <Text style={{ fontFamily: Fonts.sans, fontSize: 12.5, lineHeight: 19, color: colors.mutedForeground, marginTop: 6 }}>
               {!status.available
-                ? 'HealthKit is only available on a physical iOS device.'
+                ? Platform.OS === 'ios'
+                  ? 'HealthKit is only available on a physical iOS device.'
+                  : 'Health Connect sync is coming soon on Android. Your logged food, workouts and weigh-ins already sync to your account.'
+                
                 : status.enabled
                   ? 'Syncs automatically when you open the app, and in the background when iOS allows it.'
                   : 'Turn on to sync steps, sleep and weight automatically when you open the app, and in the background when iOS allows it.'}

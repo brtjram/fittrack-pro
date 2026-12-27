@@ -155,7 +155,7 @@ export function CoachModeScreen({ navigation }: { navigation: any }) {
             </View>
 
             <TouchableOpacity
-              onPress={() => { track('coach_entry_tapped', { source: 'settings' }); navigation.getParent()?.navigate('MainTabs', { screen: 'Coach' }); }}
+              onPress={() => { track('coach_entry_tapped', { source: 'settings' }); navigation.getParent()?.navigate('Coach'); }}
               style={[styles.chatBtn, { backgroundColor: colors.progress }]}
             >
               <MessageCircle size={17} color={colors.canvas} strokeWidth={2.3} />

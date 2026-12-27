@@ -24,7 +24,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.brtjram.fittrackpro",
-      "buildNumber": "40",
+      "buildNumber": "41",
       "config": {
         "usesNonExemptEncryption": false
       },
@@ -63,9 +63,11 @@
         "backgroundColor": "#171613"
       },
       "package": "com.brtjram.fittrackpro",
+      "versionCode": 41,
       "permissions": [
         "android.permission.RECEIVE_BOOT_COMPLETED",
-        "android.permission.WAKE_LOCK"
+        "android.permission.WAKE_LOCK",
+        "android.permission.POST_NOTIFICATIONS"
       ]
     },
     "plugins": [
@@ -101,6 +103,7 @@
         "projectId": "7245cad8-04f3-485f-93ea-e933df52dd22"
       },
       "googleIosClientId": "139033871326-kjrd6gr2kaot972ldvb7opdpdigtgtjl.apps.googleusercontent.com",
+      "googleAndroidClientId": "",
       "googleWebClientId": ""
     },
     "owner": "brtjram"

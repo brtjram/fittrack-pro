@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Alert, Linking, ActivityIndicator, StyleSheet, Switch } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, Alert, Linking, ActivityIndicator, Platform, StyleSheet, Switch } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Pencil, User, Target, Dumbbell, Ruler, Heart, Bell, Flame, Download,
@@ -222,7 +222,7 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
               </TouchableOpacity>
             )}
             {profile?.goal === 'ai_coach' && (
-              <TouchableOpacity onPress={() => { track('coach_entry_tapped', { source: 'settings' }); navigation.getParent()?.navigate('MainTabs', { screen: 'Coach' }); }}>
+              <TouchableOpacity onPress={() => { track('coach_entry_tapped', { source: 'settings' }); navigation.getParent()?.navigate('Coach'); }}>
                 <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 12, color: colors.signal }}>Open coach chat</Text>
               </TouchableOpacity>
             )}
@@ -259,8 +259,10 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
         <ListRow
           colors={colors}
           icon={<Heart size={17} color={colors.danger2} />}
-          title="Apple Health"
-          subtitle={healthStatus.enabled ? `Synced ${lastSyncFormatted ?? 'recently'}` : 'Not connected'}
+          title={Platform.OS === 'ios' ? 'Apple Health' : 'Health Connect'}
+          subtitle={Platform.OS !== 'ios'
+            ? 'Coming soon on Android'
+            : healthStatus.enabled ? `Synced ${lastSyncFormatted ?? 'recently'}` : 'Not connected'}
           right={healthStatus.enabled ? <View style={[styles.statusDot, { backgroundColor: colors.progress }]} /> : undefined}
           onPress={() => navigation.navigate('AppleHealth')}
         />

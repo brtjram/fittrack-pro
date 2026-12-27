@@ -2,11 +2,10 @@ import React from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { Home, Dumbbell, Utensils, TrendingUp, Plus, Sparkles } from 'lucide-react-native';
+import { Home, Dumbbell, Utensils, TrendingUp, Plus } from 'lucide-react-native';
 import { getFocusedRouteNameFromRoute } from '@react-navigation/native';
 import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
-import { track } from '../services/analytics';
 
 import { DashboardScreen } from '../screens/DashboardScreen';
 import { WorkoutsScreen } from '../screens/WorkoutsScreen';
@@ -195,18 +194,6 @@ function MainTabs() {
         })}
       />
       <Tab.Screen
-        name="Coach"
-        component={ChatScreen}
-        options={{
-          tabBarIcon: ({ color, focused }) => <Sparkles size={21} color={color} strokeWidth={focused ? 2.2 : 2} />,
-          tabBarLabel: ({ color, focused }) => <TabLabel label="Coach" color={color} focused={focused} />,
-          tabBarAccessibilityLabel: 'Coach',
-        }}
-        listeners={{
-          tabPress: () => track('coach_entry_tapped', { source: 'tab' }),
-        }}
-      />
-      <Tab.Screen
         name="Food"
         component={NutritionScreen}
         options={{
@@ -231,21 +218,23 @@ function MainTabs() {
   );
 }
 
-// Profile lives behind the avatar in Today's header, not as a tab. Food
-// search, food capture, weigh-in and progress-photo capture are ordinary
-// pages pushed on the root stack (no modal/sheet presentation), so they
-// render full-screen over the tab bar and go back like any page. Coach is
-// back in the tab bar (six slots, Log FAB still raised): a Dec 2026 user
-// study found the floating bubble + Today card weren't discoverable — two
-// users couldn't find the coach at all. The labeled orange "Ask Coach"
-// pill and Today card remain as secondary entries, all tracked via
-// coach_entry_tapped {source}.
+// Profile lives behind the avatar in Today's header, not as a tab. Coach,
+// food search, food capture, weigh-in and progress-photo capture are all
+// ordinary pages pushed on the root stack (no modal/sheet presentation), so
+// they render full-screen over the tab bar and go back like any page. The
+// tab bar stays five slots with the Log FAB centered: a Coach tab briefly
+// shipped in build 40 (Dec 2026 user study — two users couldn't find the
+// coach behind the old unlabeled bubble), but six slots threw off the
+// symmetry, so discoverability is carried by the labeled orange "Ask
+// Coach" pill + Today card instead, tracked via coach_entry_tapped
+// {source}.
 export function AppNavigator() {
   return (
     <RootStack.Navigator screenOptions={{ headerShown: false }}>
       <RootStack.Screen name="MainTabs" component={MainTabs} />
       <RootStack.Screen name="LogFood" component={LogFoodStackNavigator} />
       <RootStack.Screen name="FoodSearch" component={FoodSearchScreen} />
+      <RootStack.Screen name="Coach" component={ChatScreen} />
       <RootStack.Screen name="WeighIn" component={WeighInScreen} />
       <RootStack.Screen name="ProgressPhotoCapture" component={ProgressPhotoScreen} />
       <RootStack.Screen name="Profile" component={ProfileStackNavigator} />
