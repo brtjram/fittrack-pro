@@ -13,6 +13,11 @@ import { NetworkStatus } from './src/components/NetworkStatus';
 import { FeedbackPrompts } from './src/components/FeedbackPrompts';
 import { AppNavigator } from './src/navigation/AppNavigator';
 import { LoginScreen } from './src/screens/LoginScreen';
+import { OnboardingScreen } from './src/screens/OnboardingScreen';
+import { loadOnboardingState, saveOnboardingState } from './src/services/onboarding';
+import { fetchProfilePresence } from './src/services/api';
+import { DEFAULT_ONBOARDING_DRAFT, decideOnboarding } from '@fittrack/core';
+import type { OnboardingState } from '@fittrack/core';
 import { FontAssets, Fonts } from './src/theme/fonts';
 import { identify, resetAnalytics, track } from './src/services/analytics';
 import { startHealthAutoSync } from './src/services/health-auto-sync';
@@ -25,11 +30,72 @@ function AppContent() {
   const { user, loading } = useAuth();
   const { colors, isDark } = useTheme();
   const navigationRef = useRef<any>(null);
-
-  // Register push token, set up local reminders, handle notification taps
-  useNotifications(navigationRef);
-
   const userId = user?.id;
+
+  // First-run onboarding gate (queue item 31): a signed-in account with no
+  // FitnessProfile yet — or an unfinished run saved on this phone — gets the
+  // guided flow instead of landing in the app to find Profile themselves.
+  // Existing users (profile present, or completed/skipped on this phone) go
+  // straight in; a failed profile check defers to the next launch rather
+  // than blocking anyone. See decideOnboarding in @fittrack/core.
+  const [gate, setGate] = useState<'checking' | 'onboarding' | 'app'>('checking');
+  const [onboardingState, setOnboardingState] = useState<OnboardingState | null>(null);
+  const [openCoachAfter, setOpenCoachAfter] = useState(false);
+  const gateCheckedFor = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!userId) {
+      gateCheckedFor.current = null;
+      setGate('checking');
+      return;
+    }
+    if (gateCheckedFor.current === userId) return;
+    gateCheckedFor.current = userId;
+    setGate('checking');
+    let cancelled = false;
+    (async () => {
+      const local = await loadOnboardingState(userId);
+      if (cancelled) return;
+      if (local && local.status !== 'in_progress') {
+        setGate('app');
+        return;
+      }
+      if (local?.status === 'in_progress') {
+        setOnboardingState(local);
+        setGate('onboarding');
+        return;
+      }
+      const presence = await fetchProfilePresence();
+      if (cancelled) return;
+      if (decideOnboarding(null, presence) === 'show') {
+        setOnboardingState(null);
+        setGate('onboarding');
+      } else {
+        // Existing user (or could not tell): remember it so later launches
+        // do not wait on the check. 'unknown' is not remembered — the next
+        // launch checks again, so a new user offline once still onboards.
+        if (presence === 'exists') {
+          void saveOnboardingState(userId, {
+            status: 'completed', step: 'done', draft: DEFAULT_ONBOARDING_DRAFT,
+          });
+        }
+        setGate('app');
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [userId]);
+
+  useEffect(() => {
+    if (gate !== 'app' || !openCoachAfter) return;
+    setOpenCoachAfter(false);
+    const timer = setTimeout(() => navigationRef.current?.navigate('Coach'), 60);
+    return () => clearTimeout(timer);
+  }, [gate, openCoachAfter]);
+
+  // Register push token, set up local reminders, handle notification taps.
+  // Held until onboarding is done so the permission ask happens in context
+  // on the permissions step, not over the welcome screen.
+  useNotifications(navigationRef, gate === 'app');
   useEffect(() => {
     if (loading) return;
     if (userId) identify(userId);
@@ -48,7 +114,7 @@ function AppContent() {
     setCurrentScreen(screen);
   };
 
-  if (loading) {
+  if (loading || (user && gate === 'checking')) {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }}>
         <ActivityIndicator size="large" color={colors.primary} />
@@ -81,8 +147,22 @@ function AppContent() {
     >
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       <NetworkStatus />
-      {user ? <AppNavigator /> : <LoginScreen />}
-      {user ? <FeedbackPrompts userId={userId} screen={currentScreen} navigationRef={navigationRef} /> : null}
+      {!user ? (
+        <LoginScreen />
+      ) : gate === 'onboarding' ? (
+        <OnboardingScreen
+          user={user}
+          initialState={onboardingState}
+          onFinished={(destination) => {
+            setOpenCoachAfter(destination === 'coach');
+            setGate('app');
+          }}
+          onSkipped={() => setGate('app')}
+        />
+      ) : (
+        <AppNavigator />
+      )}
+      {user && gate === 'app' ? <FeedbackPrompts userId={userId} screen={currentScreen} navigationRef={navigationRef} /> : null}
     </NavigationContainer>
   );
 }

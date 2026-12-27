@@ -104,6 +104,7 @@ model FitnessProfile {
   weekStartsOn    String   @default("mon")
   trainingDays    String   @default("1,2,4,5,6")
   sessionLengthMin Int     @default(60)
+  equipment       String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 

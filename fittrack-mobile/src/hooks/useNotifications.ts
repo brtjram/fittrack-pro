@@ -8,13 +8,13 @@ import {
 } from '../services/notifications';
 import { registerPushToken, getNotificationPreferences } from '../services/api';
 
-export function useNotifications(navigationRef?: any) {
+export function useNotifications(navigationRef?: any, enabled = true) {
   const { user } = useAuth();
   const responseListenerRef = useRef<any>(null);
   const receivedListenerRef = useRef<any>(null);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || !enabled) return;
 
     // Register push token with server
     (async () => {
@@ -66,5 +66,5 @@ export function useNotifications(navigationRef?: any) {
       responseListenerRef.current?.remove();
       receivedListenerRef.current?.remove();
     };
-  }, [user, navigationRef]);
+  }, [user, navigationRef, enabled]);
 }

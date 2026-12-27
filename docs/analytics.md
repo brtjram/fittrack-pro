@@ -30,6 +30,10 @@ its own over HTTP. Both use the same rules, in
 | `login_started` | `method`: apple, google, email | A sign-in attempt began |
 | `login_completed` | `method`: apple, google, email; `is_new_user` | A sign-in succeeded (`is_new_user` when known: social first sign-in, email sign-up) |
 | `login_failed` | `method`: apple, google, email; `reason`: cancelled, invalid_credentials, account_exists, unavailable, network, unknown | A sign-in attempt failed or was dismissed |
+| `onboarding_started` | none | A fresh guided setup began after sign-in (resuming an abandoned run does not re-fire it) |
+| `onboarding_step` | `step`: welcome, goal, stats, training, nutrition, plan, permissions, done | An onboarding step became visible. Step names only, never the answers |
+| `onboarding_completed` | none | Setup finished (the done step was reached) |
+| `onboarding_skipped` | `at_step` (same step names) | "Skip setup" / "I'll do this later" was tapped. Skipping a single step just advances and shows as the next `onboarding_step` |
 | `survey_shown` | `survey_id` (fixed id) | An in-app one-question survey card appeared. Local config, not PostHog surveys — see [feedback.md](feedback.md) |
 | `survey_answered` | `survey_id`, `answer` (fixed word) | A survey answer was tapped. The optional comment goes through feedback, never analytics |
 | `survey_dismissed` | `survey_id` | A survey card was dismissed without answering |

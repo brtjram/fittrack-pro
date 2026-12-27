@@ -262,7 +262,7 @@ async function handleChat(request: NextRequest, userId: string) {
   }
 
   if (profile) {
-    dynamicContext += `\n\nUser profile: ${profile.name}, ${profile.age}yo ${profile.gender}, ${profile.currentWeightLbs}lbs, goal: ${profile.goal}, experience: ${profile.experienceLevel}, split: ${profile.preferredSplit}.`;
+    dynamicContext += `\n\nUser profile: ${profile.name}, ${profile.age}yo ${profile.gender}, ${profile.currentWeightLbs}lbs, goal: ${profile.goal}, experience: ${profile.experienceLevel}, split: ${profile.preferredSplit}${profile.equipment ? `, equipment: ${profile.equipment}` : ''}.`;
 
     if (profile.goal === 'ai_coach') {
       dynamicContext += profile.aiCoachGoal

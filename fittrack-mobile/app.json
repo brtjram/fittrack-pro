@@ -24,7 +24,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.brtjram.fittrackpro",
-      "buildNumber": "42",
+      "buildNumber": "43",
       "config": {
         "usesNonExemptEncryption": false
       },
@@ -63,7 +63,7 @@
         "backgroundColor": "#171613"
       },
       "package": "com.brtjram.fittrackpro",
-      "versionCode": 42,
+      "versionCode": 43,
       "permissions": [
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.WAKE_LOCK",

@@ -16,6 +16,7 @@ export * from './algorithms/overload-readout';
 export * from './algorithms/analytics-events';
 export * from './algorithms/move-meal';
 export * from './algorithms/feedback';
+export * from './algorithms/onboarding';
 
 // Utils
 export * from './utils';
