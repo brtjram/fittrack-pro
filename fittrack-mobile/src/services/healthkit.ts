@@ -161,7 +161,7 @@ function toDateString(d: Date): string | null {
   return `${year}-${month}-${day}`;
 }
 
-function getSteps(startDate: Date, endDate: Date): Promise<{ date: string; value: number }[]> {
+function getSteps(startDate: Date, endDate: Date, onError?: () => void): Promise<{ date: string; value: number }[]> {
   return new Promise((resolve) => {
     const hk = getHealthKit();
     if (!hk) { resolve([]); return; }
@@ -174,7 +174,7 @@ function getSteps(startDate: Date, endDate: Date): Promise<{ date: string; value
     hk.getDailyStepCountSamples(
       { startDate: startDate.toISOString(), endDate: endDate.toISOString(), period: 24 * 60 },
       (err: string | null, results: Array<{ startDate: string; value: number }>) => {
-        if (err) console.warn('HealthKit getDailyStepCountSamples error:', err);
+        if (err) { console.warn('HealthKit getDailyStepCountSamples error:', err); onError?.(); }
         if (err || !results) { resolve([]); return; }
 
         // With period=24h HealthKit should return exactly one bucket per
@@ -198,7 +198,7 @@ function getSteps(startDate: Date, endDate: Date): Promise<{ date: string; value
   });
 }
 
-function getActiveCalories(startDate: Date, endDate: Date): Promise<{ date: string; value: number }[]> {
+function getActiveCalories(startDate: Date, endDate: Date, onError?: () => void): Promise<{ date: string; value: number }[]> {
   return new Promise((resolve) => {
     const hk = getHealthKit();
     if (!hk) { resolve([]); return; }
@@ -218,7 +218,7 @@ function getActiveCalories(startDate: Date, endDate: Date): Promise<{ date: stri
         ascending: true,
       },
       (err: string | null, results: Array<{ startDate: string; value: number }>) => {
-        if (err) console.warn('HealthKit getActiveEnergyBurned error:', err);
+        if (err) { console.warn('HealthKit getActiveEnergyBurned error:', err); onError?.(); }
         if (err || !results) { resolve([]); return; }
 
         // Same multi-source-per-day risk as getSteps above — take the max
@@ -387,7 +387,9 @@ function getSleepAnalysis(startDate: Date, endDate: Date): Promise<{ date: strin
 
 // ==================== Sync ====================
 
-export async function fetchHealthKitData(days = 7): Promise<HealthKitDayData[]> {
+// `onActivityError` is called if steps or active calories couldn't be read. They
+// come back as 0, which can't be told apart from a day without any.
+export async function fetchHealthKitData(days = 7, onActivityError?: () => void): Promise<HealthKitDayData[]> {
   const hk = getHealthKit();
   if (!hk) return [];
 
@@ -416,8 +418,8 @@ export async function fetchHealthKitData(days = 7): Promise<HealthKitDayData[]> 
   const firstDate = toDateString(startDate)!;
 
   const [steps, calories, heartRates, sleepWithExtraDay, latestWt, latestBodyFat] = await Promise.all([
-    getSteps(startDate, endDate),
-    getActiveCalories(startDate, endDate),
+    getSteps(startDate, endDate, onActivityError),
+    getActiveCalories(startDate, endDate, onActivityError),
     getRestingHeartRate(startDate, endDate),
     getSleepAnalysis(sleepStartDate, endDate),
     getLatestWeight(),
@@ -458,13 +460,20 @@ export async function fetchHealthKitData(days = 7): Promise<HealthKitDayData[]> 
   return result;
 }
 
+// `strict` is for automatic syncs, which can run while the phone is locked and
+// Health unreadable. If steps or calories can't be read it throws before saving
+// anything, rather than saving zeros over real days. And the last sync time only
+// changes if every day was saved, since nobody is there to see that some weren't.
 export async function syncHealthKitToServer(
   syncActivity: (data: { date: string; steps: number; activeCalories: number; restingHeartRate?: number; sleepHours?: number | null; source: string }) => Promise<void>,
   syncWeight: (data: { date: string; weightLbs: number; bodyFatPercent?: number }) => Promise<void>,
   days = 7,
   onProgress?: (done: number, total: number) => void,
+  { strict = false }: { strict?: boolean } = {},
 ): Promise<{ synced: number; errors: number; hasData: boolean }> {
-  const data = await fetchHealthKitData(days);
+  let unreadable = false;
+  const data = await fetchHealthKitData(days, () => { unreadable = true; });
+  if (strict && unreadable) throw new Error('Health could not be read');
   let synced = 0;
   let errors = 0;
   // Distinguishes "Health genuinely has nothing yet" from "Health returned
@@ -509,7 +518,7 @@ export async function syncHealthKitToServer(
   }
 
   // Record last sync time
-  await saveValue(HEALTHKIT_LAST_SYNC_KEY, new Date().toISOString());
+  if (!strict || errors === 0) await saveValue(HEALTHKIT_LAST_SYNC_KEY, new Date().toISOString());
 
   return { synced, errors, hasData };
 }

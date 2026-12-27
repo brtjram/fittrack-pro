@@ -7,12 +7,18 @@ import { AuthProvider, useAuth } from './src/hooks/useAuth';
 import { AvatarProvider } from './src/hooks/useAvatar';
 import { useTheme } from './src/theme/useTheme';
 import { useNotifications } from './src/hooks/useNotifications';
+import { useHealthAutoSync } from './src/hooks/useHealthAutoSync';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { NetworkStatus } from './src/components/NetworkStatus';
 import { AppNavigator } from './src/navigation/AppNavigator';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { FontAssets, Fonts } from './src/theme/fonts';
 import { identify, resetAnalytics, track } from './src/services/analytics';
+import { startHealthAutoSync } from './src/services/health-auto-sync';
+
+// Not in a component: iOS also launches the app in the background to sync, and
+// importing the file is what defines the background task.
+void startHealthAutoSync();
 
 // React Native has no bundled URL polyfill (react-native-url-polyfill isn't a
 // dependency here), so `new URL(...).searchParams` leans on whatever partial
@@ -73,6 +79,8 @@ function AppContent() {
     if (userId) identify(userId);
     else resetAnalytics();
   }, [loading, userId]);
+
+  useHealthAutoSync(userId);
 
   // The route's name only: its params can hold health data.
   const lastScreen = useRef<string | undefined>(undefined);

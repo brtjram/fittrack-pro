@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
-import { SignJWT } from 'jose';
-
-const secret = new TextEncoder().encode(process.env.AUTH_SECRET);
+import { issueMobileToken, mobileAuthResponse } from '@/lib/mobile-auth-token';
 
 /**
  * POST /api/auth/mobile-token
@@ -28,26 +26,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 });
     }
 
-    // Sign a JWT with the user ID as subject
-    const token = await new SignJWT({
-      name: user.name,
-      email: user.email,
-    })
-      .setProtectedHeader({ alg: 'HS256' })
-      .setSubject(user.id)
-      .setIssuedAt()
-      .setExpirationTime('30d')
-      .sign(secret);
-
-    return NextResponse.json({
-      token,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        image: user.image,
-      },
-    });
+    const token = await issueMobileToken(user);
+    return NextResponse.json(mobileAuthResponse(user, token));
   } catch {
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }

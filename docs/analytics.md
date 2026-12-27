@@ -10,7 +10,7 @@ its own over HTTP. Both use the same rules, in
 
 | Event | Properties | Fired |
 | --- | --- | --- |
-| `app_opened` | none | Once per launch, not on return from the background |
+| `app_opened` | none | Once per launch, not on return from the background. May include launches iOS makes in the background for Health sync |
 | `screen_viewed` | `screen` (route name) | The visible screen changes. The sign-in screen isn't a route, so it isn't counted |
 | `coach_message_sent` | `source`: typed, suggestion | A coach message is sent, before the reply |
 | `coach_suggestion_tapped` | `suggestion` (fixed id) | A starter suggestion or quick reply is tapped |
@@ -20,11 +20,12 @@ its own over HTTP. Both use the same rules, in
 | `workout_completed` | none | A workout is finished for the first time |
 | `workout_rescheduled` | `kind`: move, swap, stack | The server moved a workout |
 | `weigh_in_logged` | none | Saved from the weigh-in screen |
-| `healthkit_sync` | `result`, `sample_count` (days saved) | "Sync now", "Re-sync" or turning sync on. `failure` includes some days failing |
+| `healthkit_sync` | `result`, `sample_count` (days saved) | "Sync now", "Re-sync", turning sync on, or an [automatic sync](health-auto-sync.md) that wasn't skipped. `failure` includes some days failing |
 | `healthkit_backfill` | `result`, `entry_count` (food entries) | "Add food from the last … days" |
 | `avatar_updated` | `action`: set, removed | A photo was uploaded or removed |
 | `adaptive_plan_applied` | none | The calorie suggestion was applied from Profile |
 | `analytics_opt_out_changed` | `opted_out` | The switch in Profile. When turning it off, this is the last event |
+| `login_completed` | `method`: apple, google, email | A sign-in succeeded |
 | `coach_tool_outcome` (server) | `tool`, `result`, `added_count`, `replaced_count`, `kept_count` (workouts) | The coach ran a tool in `/api/chat`. Counts are only for `schedule_workout_plan` |
 
 `food_logged` methods: `ai` is a photo or description, `search` includes tapping

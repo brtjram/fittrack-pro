@@ -33,6 +33,7 @@ export interface AppAnalyticsEvents {
   avatar_updated: { action: 'set' | 'removed' };
   adaptive_plan_applied: NoProps;
   analytics_opt_out_changed: { opted_out: boolean };
+  login_completed: { method: 'apple' | 'google' | 'email' };
 }
 
 export interface ServerAnalyticsEvents {
@@ -77,6 +78,7 @@ export const ANALYTICS_EVENTS: Checks = {
   avatar_updated: { action: oneOf('set', 'removed') },
   adaptive_plan_applied: {},
   analytics_opt_out_changed: { opted_out: isBoolean },
+  login_completed: { method: oneOf('apple', 'google', 'email') },
   coach_tool_outcome: {
     tool: oneOf(
       'save_coaching_instructions', 'schedule_workout_plan', 'set_nutrition_targets',

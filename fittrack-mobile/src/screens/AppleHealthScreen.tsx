@@ -6,6 +6,7 @@ import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
 import { SectionLabel, ListGroup, ListRow } from '../components/ui';
 import { getHealthKitStatus, setHealthKitEnabled, requestHealthKitPermissions, syncHealthKitToServer, RESYNC_DAYS, type HealthKitStatus } from '../services/healthkit';
+import { runManualSync, startHealthAutoSync, stopHealthAutoSync } from '../services/health-auto-sync';
 import * as api from '../services/api';
 import { track } from '../services/analytics';
 import { backfillFoodToHealth, isFoodWriteEnabled, setFoodWriteEnabled } from '../services/food-log';
@@ -85,8 +86,10 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
       await setHealthKitEnabled(true);
       setStatus((s) => ({ ...s, enabled: true }));
       handleSync();
+      void startHealthAutoSync();
     } else {
       await setHealthKitEnabled(false);
+      await stopHealthAutoSync();
       setStatus((s) => ({ ...s, enabled: false }));
     }
   };
@@ -103,10 +106,10 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
       // original toggle-on, so a new type would silently return empty
       // results forever instead of ever getting asked about.
       await requestHealthKitPermissions();
-      const result = await syncHealthKitToServer(
+      const result = await runManualSync(() => syncHealthKitToServer(
         api.saveDailyActivity, api.addWeightEntry, days,
         days === RESYNC_DAYS ? (done, total) => setProgress({ done, total }) : undefined,
-      );
+      ));
       // The number of days saved, not anything read from Health.
       track('healthkit_sync', { result: result.errors > 0 ? 'failure' : 'success', sample_count: result.synced });
       tracked = true;
@@ -217,9 +220,11 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
           <View style={{ flex: 1 }}>
             <Text style={{ fontFamily: Fonts.serif, fontSize: 24, color: colors.ink }}>{status.enabled ? 'Connected' : 'Not connected'}</Text>
             <Text style={{ fontFamily: Fonts.sans, fontSize: 12.5, lineHeight: 19, color: colors.mutedForeground, marginTop: 6 }}>
-              {status.available
-                ? 'Steps and weight come in on their own, so your targets stay honest even on days you forget to open the app.'
-                : 'HealthKit is only available on a physical iOS device.'}
+              {!status.available
+                ? 'HealthKit is only available on a physical iOS device.'
+                : status.enabled
+                  ? 'Syncs automatically when you open the app, and in the background when iOS allows it.'
+                  : 'Turn on to sync steps, sleep and weight automatically when you open the app, and in the background when iOS allows it.'}
             </Text>
           </View>
         </View>
