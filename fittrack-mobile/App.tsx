@@ -1,5 +1,5 @@
 import React, { useRef, useEffect } from 'react';
-import { StatusBar, ActivityIndicator, View, Linking } from 'react-native';
+import { StatusBar, ActivityIndicator, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useFonts } from 'expo-font';
@@ -20,60 +20,13 @@ import { startHealthAutoSync } from './src/services/health-auto-sync';
 // importing the file is what defines the background task.
 void startHealthAutoSync();
 
-// React Native has no bundled URL polyfill (react-native-url-polyfill isn't a
-// dependency here), so `new URL(...).searchParams` leans on whatever partial
-// URL/URLSearchParams shim the JS engine happens to ship — which has
-// historically decoded percent-escapes and "+"-as-space inconsistently.
-// mobile-auth/page.tsx builds this link with URLSearchParams.toString() (so
-// names with spaces come through as "+"), so parse it by hand instead of
-// trusting the engine's URL implementation to get both encodings right.
-function parseAuthDeepLinkParams(url: string): Record<string, string> {
-  const queryIndex = url.indexOf('?');
-  if (queryIndex === -1) return {};
-  const params: Record<string, string> = {};
-  for (const pair of url.slice(queryIndex + 1).split('&')) {
-    if (!pair) continue;
-    const eqIndex = pair.indexOf('=');
-    const rawKey = eqIndex === -1 ? pair : pair.slice(0, eqIndex);
-    const rawValue = eqIndex === -1 ? '' : pair.slice(eqIndex + 1);
-    try {
-      params[decodeURIComponent(rawKey)] = decodeURIComponent(rawValue.replace(/\+/g, ' '));
-    } catch {
-      // Malformed percent-escape in this pair — skip it rather than fail the whole link
-    }
-  }
-  return params;
-}
-
-function handleAuthDeepLink(url: string, loginWithToken: (token: string, user: any) => Promise<void>) {
-  const path = url.split('?')[0];
-  if (!/:\/\/auth\/?$/.test(path)) return;
-  const { token, id, name = '', email = '' } = parseAuthDeepLinkParams(url);
-  if (token && id) {
-    // Web Google flow returning via deep link.
-    track('login_completed', { method: 'google' });
-    loginWithToken(token, { id, name, email });
-  }
-}
-
 function AppContent() {
-  const { user, loading, loginWithToken } = useAuth();
+  const { user, loading } = useAuth();
   const { colors, isDark } = useTheme();
   const navigationRef = useRef<any>(null);
 
   // Register push token, set up local reminders, handle notification taps
   useNotifications(navigationRef);
-
-  // Handle Google OAuth deep link: com.brtjram.fittrackpro://auth?token=...
-  useEffect(() => {
-    Linking.getInitialURL().then((url) => {
-      if (url) handleAuthDeepLink(url, loginWithToken);
-    });
-    const sub = Linking.addEventListener('url', ({ url }) => {
-      handleAuthDeepLink(url, loginWithToken);
-    });
-    return () => sub.remove();
-  }, [loginWithToken]);
 
   const userId = user?.id;
   useEffect(() => {

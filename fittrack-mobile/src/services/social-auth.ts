@@ -3,8 +3,9 @@
 // Apple: the system sheet (Face ID) returns an identity token; the server
 // verifies it and issues the usual mobile session token.
 // Google: expo-auth-session with the iOS OAuth client id from app.json
-// extra.googleIosClientId. Until that is configured, googleConfigured() is
-// false and the login screen falls back to the existing web flow.
+// extra.googleIosClientId, native OS sheet only — no web fallback. If the
+// client id is missing, googleConfigured() is false and the login screen
+// shows Google as unavailable.
 import { Platform } from 'react-native';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import Constants from 'expo-constants';

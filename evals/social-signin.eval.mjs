@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign as cryptoSign, verify as cryptoVerify } from 'node:crypto';
 import { describe, it } from 'node:test';
-import { loadApp, TARGET } from './lib/source.mjs';
+import { loadApp, readSource, TARGET } from './lib/source.mjs';
 
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
@@ -270,5 +270,28 @@ describe(`social sign-in: route [${TARGET}]`, () => {
     } finally {
       Object.assign(process.env, saved);
     }
+  });
+});
+
+describe(`social sign-in: native Google config [${TARGET}]`, () => {
+  it('app.json carries a Google iOS client id and the bundle-id scheme', () => {
+    const app = JSON.parse(readSource('fittrack-mobile/app.json')).expo;
+    assert.match(app.extra.googleIosClientId, /\.apps\.googleusercontent\.com$/);
+    // expo-auth-session redirects to <applicationId>:/oauthredirect on iOS,
+    // so the registered scheme must be the bundle id.
+    assert.equal(app.scheme, app.ios.bundleIdentifier);
+  });
+
+  it('login screen has no web fallback for Google', () => {
+    const login = readSource('fittrack-mobile/src/screens/LoginScreen.tsx');
+    assert.ok(!login.includes('/mobile-auth'), 'web auth URL still referenced');
+    assert.ok(login.includes("reason: 'unavailable'"), 'unconfigured state must report unavailable');
+    assert.ok(login.includes("track('login_started', { method: 'google' })"));
+    assert.ok(login.includes("track('login_completed', { method: 'google'"));
+  });
+
+  it('app root no longer accepts web-auth deep-link tokens', () => {
+    const app = readSource('fittrack-mobile/App.tsx');
+    assert.ok(!app.includes('handleAuthDeepLink'));
   });
 });

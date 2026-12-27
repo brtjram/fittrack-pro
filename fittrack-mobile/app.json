@@ -24,7 +24,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.brtjram.fittrackpro",
-      "buildNumber": "38",
+      "buildNumber": "39",
       "config": {
         "usesNonExemptEncryption": false
       },
@@ -100,7 +100,7 @@
       "eas": {
         "projectId": "7245cad8-04f3-485f-93ea-e933df52dd22"
       },
-      "googleIosClientId": "",
+      "googleIosClientId": "139033871326-kjrd6gr2kaot972ldvb7opdpdigtgtjl.apps.googleusercontent.com",
       "googleWebClientId": ""
     },
     "owner": "brtjram"

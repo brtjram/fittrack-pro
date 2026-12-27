@@ -262,6 +262,20 @@ export async function updateFoodLogEntry(id: string, patch: Partial<Omit<FoodLog
   await throwIfNotOk(res, 'Could not update food entry');
 }
 
+// Move one item, or a whole meal, to another slot the same day (item 26).
+// Screens should use food-log.ts, which also updates Apple Health.
+export async function moveFoodLogEntries(
+  move: { entryId: string; toMeal: FoodLogEntry['meal'] }
+    | { fromMeal: FoodLogEntry['meal']; date: string; toMeal: FoodLogEntry['meal'] },
+): Promise<{ moved: number }> {
+  const res = await apiFetch('/api/fitness/food-log', {
+    method: 'PATCH',
+    body: JSON.stringify(move),
+  });
+  await throwIfNotOk(res, 'Could not move food');
+  return res.json();
+}
+
 export interface AnalyzedFoodItem {
   name: string;
   servingDescription: string;

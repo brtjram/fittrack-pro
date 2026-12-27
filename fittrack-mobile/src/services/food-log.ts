@@ -70,6 +70,34 @@ export async function updateFoodLogEntry(entry: FoodLogEntry & { id: string }, p
   writeEntry({ ...entry, ...patch });
 }
 
+// Move items to another meal slot the same day (item 26). Server first, then
+// Health samples are replaced at the new meal's time (delete-by-id + re-save
+// via replaceEntries), in the background — a Health failure never blocks.
+// Returns how many entries the server moved.
+export async function moveFoodLogEntries(
+  entries: (FoodLogEntry & { id: string })[],
+  toMeal: FoodLogEntry['meal'],
+): Promise<number> {
+  if (entries.length === 0) return 0;
+  const fromMeal = entries[0].meal;
+  if (fromMeal === toMeal) return 0;
+  const { moved } = entries.length === 1
+    ? await api.moveFoodLogEntries({ entryId: entries[0].id, toMeal })
+    : await api.moveFoodLogEntries({ fromMeal, date: entries[0].date, toMeal });
+  if (moved > 0) {
+    const movedEntries = entries.map((e) => ({ ...e, meal: toMeal }));
+    inBackground(async (native) => {
+      if (await isFoodWriteEnabled()) {
+        await native.replaceEntries(
+          movedEntries.map((e) => e.id),
+          movedEntries.flatMap((e) => foodEntryToHealthSamples(e, new Date())),
+        );
+      }
+    });
+  }
+  return moved;
+}
+
 export async function deleteFoodLogEntry(id: string): Promise<void> {
   await api.deleteFoodLogEntry(id);
   // Even with writing turned off: the entry may have been copied before that.
