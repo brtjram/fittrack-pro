@@ -31,6 +31,7 @@ const PRIVATE = {
 const VALID = {
   app_opened: {}, screen_viewed: { screen: 'WorkoutSession' }, coach_message_sent: { source: 'typed' }, coach_plan_applied: {},
   coach_suggestion_tapped: { suggestion: 'plan_two_weeks' }, coach_new_conversation: {}, food_logged: { method: 'barcode', meal: 'lunch' },
+  food_moved: { from_meal: 'breakfast', to_meal: 'lunch', scope: 'meal', item_count: 3 },
   workout_completed: {}, workout_rescheduled: { kind: 'swap' }, weigh_in_logged: {}, healthkit_sync: { result: 'success', sample_count: 7 },
   healthkit_backfill: { result: 'failure', entry_count: 0 }, avatar_updated: { action: 'removed' }, adaptive_plan_applied: {},
   analytics_opt_out_changed: { opted_out: false }, login_started: { method: 'google' },

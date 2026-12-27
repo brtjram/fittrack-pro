@@ -25,6 +25,7 @@ export interface AppAnalyticsEvents {
   coach_suggestion_tapped: { suggestion: AnalyticsSuggestion };
   coach_new_conversation: NoProps;
   food_logged: { method: 'ai' | 'search' | 'barcode' | 'manual'; meal: AnalyticsMeal };
+  food_moved: { from_meal: AnalyticsMeal; to_meal: AnalyticsMeal; scope: 'item' | 'meal'; item_count: number };
   workout_completed: NoProps;
   workout_rescheduled: { kind: 'move' | 'swap' | 'stack' };
   weigh_in_logged: NoProps;
@@ -72,6 +73,11 @@ export const ANALYTICS_EVENTS: Checks = {
   },
   coach_new_conversation: {},
   food_logged: { method: oneOf('ai', 'search', 'barcode', 'manual'), meal: oneOf('breakfast', 'lunch', 'dinner', 'snack') },
+  food_moved: {
+    from_meal: oneOf('breakfast', 'lunch', 'dinner', 'snack'),
+    to_meal: oneOf('breakfast', 'lunch', 'dinner', 'snack'),
+    scope: oneOf('item', 'meal'), item_count: isCount,
+  },
   workout_completed: {},
   workout_rescheduled: { kind: oneOf('move', 'swap', 'stack') },
   weigh_in_logged: {},

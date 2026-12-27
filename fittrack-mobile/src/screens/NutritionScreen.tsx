@@ -1,5 +1,5 @@
 import React, { useState, useCallback } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Alert } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { ChevronLeft, ChevronRight, Plus, Minus } from 'lucide-react-native';
@@ -8,6 +8,8 @@ import { Ring, SwipeToDelete, CoachBubble } from '../components/ui';
 import * as api from '../services/api';
 import * as foodLog from '../services/food-log';
 import { calculateMacroTargets } from '@fittrack/core/src/algorithms/macro-calculator';
+import { moveTargets } from '@fittrack/core/src/algorithms/move-meal';
+import { track } from '../services/analytics';
 import type { FoodLogEntry, MacroTargets } from '@fittrack/core';
 
 type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
@@ -90,6 +92,32 @@ export function NutritionScreen({ navigation }: { navigation: any }) {
     loadData();
   };
 
+  // Move one item or a whole meal to another slot, same day (item 26).
+  const promptMove = (moving: FoodLogEntry[], scope: 'item' | 'meal') => {
+    const withIds = moving.filter((e): e is FoodLogEntry & { id: string } => !!e.id);
+    if (withIds.length === 0) return;
+    const fromMeal = withIds[0].meal;
+    const label = scope === 'item' ? withIds[0].foodName : `${fromMeal.charAt(0).toUpperCase() + fromMeal.slice(1)} (${withIds.length} item${withIds.length === 1 ? '' : 's'})`;
+    Alert.alert('Move to…', label, [
+      ...moveTargets(fromMeal).map((toMeal) => ({
+        text: toMeal.charAt(0).toUpperCase() + toMeal.slice(1),
+        onPress: async () => {
+          try {
+            const moved = await foodLog.moveFoodLogEntries(withIds, toMeal);
+            if (moved > 0) {
+              track('food_moved', { from_meal: fromMeal, to_meal: toMeal, scope, item_count: moved });
+              setEditingId(null);
+              loadData();
+            }
+          } catch (e) {
+            Alert.alert('Could not move', e instanceof Error ? e.message : 'Please try again.');
+          }
+        },
+      })),
+      { text: 'Cancel', style: 'cancel' as const },
+    ]);
+  };
+
   const remaining = Math.round(targets.calories - totals.calories);
 
   return (
@@ -151,13 +179,24 @@ export function NutritionScreen({ navigation }: { navigation: any }) {
                       {Math.round(mealCals)} cal
                     </Text>
                   </View>
-                  <TouchableOpacity
-                    style={[styles.addBtn, { backgroundColor: colors.border }]}
-                    onPress={() => navigation.getParent()?.navigate('LogFood', { screen: 'LogFoodMain', params: { meal, date } })}
-                    activeOpacity={0.7}
-                  >
-                    <Plus size={18} color={colors.primary} />
-                  </TouchableOpacity>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    {mealEntries.length > 0 && (
+                      <TouchableOpacity
+                        style={[styles.moveBtn, { borderColor: colors.border }]}
+                        onPress={() => promptMove(mealEntries, 'meal')}
+                        activeOpacity={0.7}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: '600', color: colors.primary }}>Move</Text>
+                      </TouchableOpacity>
+                    )}
+                    <TouchableOpacity
+                      style={[styles.addBtn, { backgroundColor: colors.border }]}
+                      onPress={() => navigation.getParent()?.navigate('LogFood', { screen: 'LogFoodMain', params: { meal, date } })}
+                      activeOpacity={0.7}
+                    >
+                      <Plus size={18} color={colors.primary} />
+                    </TouchableOpacity>
+                  </View>
                 </View>
 
                 {mealEntries.map((entry) => {
@@ -196,6 +235,12 @@ export function NutritionScreen({ navigation }: { navigation: any }) {
                             onPress={() => setEditServings((s) => Math.round((s + 0.25) * 100) / 100)}
                           >
                             <Plus size={14} color={colors.foreground} />
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[styles.moveBtn, { borderColor: colors.border, marginLeft: 'auto' }]}
+                            onPress={() => promptMove([entry], 'item')}
+                          >
+                            <Text style={{ fontSize: 12, fontWeight: '600', color: colors.primary }}>Move to…</Text>
                           </TouchableOpacity>
                           <TouchableOpacity
                             style={[styles.saveEditBtn, { backgroundColor: colors.primary }]}
@@ -255,5 +300,6 @@ const styles = StyleSheet.create({
   entryRow: { borderTopWidth: 1, paddingTop: 14, marginTop: 14 },
   editRow: { flexDirection: 'row', alignItems: 'center', width: '100%', borderTopWidth: 1, marginTop: 12, paddingTop: 12, gap: 8 },
   stepBtn: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  saveEditBtn: { marginLeft: 'auto', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 8 },
+  saveEditBtn: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 8 },
+  moveBtn: { borderWidth: 1, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8 },
 });

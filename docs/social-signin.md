@@ -19,7 +19,7 @@ resolve by Apple's subject id, not email.
 3. Nothing to put in code — tokens are verified against the bundle id
    (`APPLE_BUNDLE_ID` env overrides if it ever changes).
 
-### Google (required for native Google; until then the app uses the web flow)
+### Google (native only — no web fallback, Bharath Dec 26)
 
 1. console.cloud.google.com → APIs & Services → Credentials → Create
    Credentials → OAuth client ID → Application type **iOS**.
@@ -33,13 +33,16 @@ resolve by Apple's subject id, not email.
    existing web client id (`AUTH_GOOGLE_ID`) — tokens may carry either
    audience; the server already accepts both.
 
-The Google button automatically switches from the web flow to native once
-`googleIosClientId` is non-empty in the shipped build. No client secret is
-involved in the native flow.
+Configured Dec 26, 2026: `googleIosClientId` is set in app.json (build 39)
+and `GOOGLE_IOS_CLIENT_ID` on Vercel. The login screen has no web fallback:
+if the client id were missing, Google shows as unavailable instead of
+opening a browser. expo-auth-session redirects to
+`com.brtjram.fittrackpro:/oauthredirect` (the app scheme = bundle id).
+No client secret is involved in the native flow.
 
 ## Notes
 
-- Existing email/password and web-Google users keep working unchanged.
+- Existing email/password users keep working unchanged; Google users sign in natively and link by verified email.
 - A Google/Apple sign-in with a verified email matching an existing account
   links to that account. An Apple relay email creates a separate account
   (Apple hides the real address); linking that later needs a signed-in

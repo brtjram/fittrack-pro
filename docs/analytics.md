@@ -17,6 +17,7 @@ its own over HTTP. Both use the same rules, in
 | `coach_plan_applied` | none | A coach reply arrives saying changes were applied. There is no Apply button: the server applies them itself |
 | `coach_new_conversation` | none | The conversation was cleared |
 | `food_logged` | `method`: ai, search, barcode, manual; `meal` | A save succeeded. Once per save, however many items it has |
+| `food_moved` | `from_meal`, `to_meal`, `scope`: item, meal; `item_count` | Logged food moved to another meal slot the same day |
 | `workout_completed` | none | A workout is finished for the first time |
 | `workout_rescheduled` | `kind`: move, swap, stack | The server moved a workout |
 | `weigh_in_logged` | none | Saved from the weigh-in screen |

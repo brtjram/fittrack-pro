@@ -14,6 +14,7 @@ export * from './algorithms/challenge-phases';
 export * from './algorithms/reschedule';
 export * from './algorithms/overload-readout';
 export * from './algorithms/analytics-events';
+export * from './algorithms/move-meal';
 
 // Utils
 export * from './utils';

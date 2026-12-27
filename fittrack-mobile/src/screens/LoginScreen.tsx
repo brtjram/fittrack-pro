@@ -107,15 +107,10 @@ export function LoginScreen() {
     setError('');
     track('login_started', { method: 'google' });
     if (!googleConfigured()) {
-      // Native Google needs an iOS OAuth client id (app.json extra); until
-      // it is configured, keep the existing web flow.
-      setGoogleLoading(true);
-      Linking.openURL(`${API_BASE}/mobile-auth`).catch(() => {
-        track('login_failed', { method: 'google', reason: 'unavailable' });
-        setError('Could not open Google sign-in. Please try again.');
-        setGoogleLoading(false);
-      });
-      setTimeout(() => setGoogleLoading(false), 3000);
+      // Native-only (Bharath, Dec 26): no web fallback. If the iOS OAuth
+      // client id is missing from config, say so instead of opening a browser.
+      track('login_failed', { method: 'google', reason: 'unavailable' });
+      setError('Google sign-in is not available right now. Please use Apple or email.');
       return;
     }
     setGoogleLoading(true);
