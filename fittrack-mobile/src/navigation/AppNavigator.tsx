@@ -33,6 +33,7 @@ import { UnitsScreen } from '../screens/UnitsScreen';
 import { CoachModeScreen } from '../screens/CoachModeScreen';
 import { ExportDataScreen } from '../screens/ExportDataScreen';
 import { AIAccessScreen } from '../screens/AIAccessScreen';
+import { FeedbackScreen } from '../screens/FeedbackScreen';
 
 const Tab = createBottomTabNavigator();
 const RootStack = createNativeStackNavigator();
@@ -238,6 +239,7 @@ export function AppNavigator() {
       <RootStack.Screen name="WeighIn" component={WeighInScreen} />
       <RootStack.Screen name="ProgressPhotoCapture" component={ProgressPhotoScreen} />
       <RootStack.Screen name="Profile" component={ProfileStackNavigator} />
+      <RootStack.Screen name="Feedback" component={FeedbackScreen} />
     </RootStack.Navigator>
   );
 }

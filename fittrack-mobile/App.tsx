@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import { StatusBar, ActivityIndicator, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -10,6 +10,7 @@ import { useNotifications } from './src/hooks/useNotifications';
 import { useHealthAutoSync } from './src/hooks/useHealthAutoSync';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { NetworkStatus } from './src/components/NetworkStatus';
+import { FeedbackPrompts } from './src/components/FeedbackPrompts';
 import { AppNavigator } from './src/navigation/AppNavigator';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { FontAssets, Fonts } from './src/theme/fonts';
@@ -39,10 +40,12 @@ function AppContent() {
 
   // The route's name only: its params can hold health data.
   const lastScreen = useRef<string | undefined>(undefined);
+  const [currentScreen, setCurrentScreen] = useState<string | undefined>(undefined);
   const trackScreen = () => {
     const screen: string | undefined = navigationRef.current?.getCurrentRoute()?.name;
     if (screen && screen !== lastScreen.current) track('screen_viewed', { screen });
     lastScreen.current = screen;
+    setCurrentScreen(screen);
   };
 
   if (loading) {
@@ -79,6 +82,7 @@ function AppContent() {
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       <NetworkStatus />
       {user ? <AppNavigator /> : <LoginScreen />}
+      {user ? <FeedbackPrompts userId={userId} screen={currentScreen} navigationRef={navigationRef} /> : null}
     </NavigationContainer>
   );
 }

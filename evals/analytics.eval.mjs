@@ -36,6 +36,10 @@ const VALID = {
   healthkit_backfill: { result: 'failure', entry_count: 0 }, avatar_updated: { action: 'removed' }, adaptive_plan_applied: {},
   analytics_opt_out_changed: { opted_out: false }, login_started: { method: 'google' },
   login_completed: { method: 'apple', is_new_user: true }, login_failed: { method: 'email', reason: 'invalid_credentials' },
+  survey_shown: { survey_id: 'coach_discoverability' },
+  survey_answered: { survey_id: 'coach_discoverability', answer: 'yes' },
+  survey_dismissed: { survey_id: 'coach_discoverability' },
+  feedback_submitted: { category: 'bug', source: 'shake', has_screenshot: true },
   coach_tool_outcome: { tool: 'schedule_workout_plan', result: 'success', added_count: 5, replaced_count: 3, kept_count: 0 },
 };
 

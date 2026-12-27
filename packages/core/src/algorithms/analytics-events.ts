@@ -40,9 +40,21 @@ export interface AppAnalyticsEvents {
   login_started: { method: 'apple' | 'google' | 'email' };
   login_completed: { method: 'apple' | 'google' | 'email'; is_new_user?: boolean };
   login_failed: { method: 'apple' | 'google' | 'email'; reason: 'cancelled' | 'invalid_credentials' | 'account_exists' | 'unavailable' | 'network' | 'unknown' };
+  // In-app micro-surveys (local config, not PostHog surveys). Fixed ids/answers
+  // only; the optional comment goes through feedback, never analytics.
+  survey_shown: { survey_id: 'coach_discoverability' };
+  survey_answered: { survey_id: 'coach_discoverability'; answer: 'yes' | 'no' };
+  survey_dismissed: { survey_id: 'coach_discoverability' };
 }
 
 export interface ServerAnalyticsEvents {
+  // Sent by the server after feedback is saved, so a failed save never counts.
+  // Category/source only — never the message or screenshot.
+  feedback_submitted: {
+    category: 'bug' | 'idea' | 'other';
+    source: 'profile' | 'shake' | 'survey';
+    has_screenshot: boolean;
+  };
   coach_tool_outcome: {
     tool: CoachTool; result: Outcome;
     added_count?: number; replaced_count?: number; kept_count?: number;
@@ -93,6 +105,14 @@ export const ANALYTICS_EVENTS: Checks = {
   login_started: { method: oneOf('apple', 'google', 'email') },
   login_completed: { method: oneOf('apple', 'google', 'email'), is_new_user: isBoolean },
   login_failed: { method: oneOf('apple', 'google', 'email'), reason: oneOf('cancelled', 'invalid_credentials', 'account_exists', 'unavailable', 'network', 'unknown') },
+  survey_shown: { survey_id: oneOf('coach_discoverability') },
+  survey_answered: { survey_id: oneOf('coach_discoverability'), answer: oneOf('yes', 'no') },
+  survey_dismissed: { survey_id: oneOf('coach_discoverability') },
+  feedback_submitted: {
+    category: oneOf('bug', 'idea', 'other'),
+    source: oneOf('profile', 'shake', 'survey'),
+    has_screenshot: isBoolean,
+  },
   coach_tool_outcome: {
     tool: oneOf(
       'save_coaching_instructions', 'schedule_workout_plan', 'set_nutrition_targets',
