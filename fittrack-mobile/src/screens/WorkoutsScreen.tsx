@@ -361,7 +361,7 @@ export function WorkoutsScreen({ navigation }: { navigation: any }) {
       {/* Two levels up: this screen sits inside TrainStack, inside the
           Progress-sibling MainTabs tab navigator, inside RootStack (where
           Coach now lives as a pushed screen). */}
-      <CoachBubble colors={colors} onPress={() => navigation.getParent()?.getParent()?.navigate('Coach')} />
+      <CoachBubble colors={colors} onPress={() => { track('coach_entry_tapped', { source: 'bubble' }); navigation.getParent()?.navigate('Coach'); }} />
     </View>
   );
 }

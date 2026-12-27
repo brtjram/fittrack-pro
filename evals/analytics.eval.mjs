@@ -29,7 +29,7 @@ const PRIVATE = {
 };
 // A valid full set of properties for every event.
 const VALID = {
-  app_opened: {}, screen_viewed: { screen: 'WorkoutSession' }, coach_message_sent: { source: 'typed' }, coach_plan_applied: {},
+  app_opened: {}, screen_viewed: { screen: 'WorkoutSession' }, coach_entry_tapped: { source: 'tab' }, coach_message_sent: { source: 'typed' }, coach_plan_applied: {},
   coach_suggestion_tapped: { suggestion: 'plan_two_weeks' }, coach_new_conversation: {}, food_logged: { method: 'barcode', meal: 'lunch' },
   food_moved: { from_meal: 'breakfast', to_meal: 'lunch', scope: 'meal', item_count: 3 },
   workout_completed: {}, workout_rescheduled: { kind: 'swap' }, weigh_in_logged: {}, healthkit_sync: { result: 'success', sample_count: 7 },

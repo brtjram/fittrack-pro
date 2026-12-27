@@ -6,6 +6,7 @@ import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
 import { AppliedBanner } from '../components/ui';
 import * as api from '../services/api';
+import { track } from '../services/analytics';
 import type { UserProfile, Goal } from '@fittrack/core';
 import { calculateTDEE, calculateBMR, caloriesForPace, planAfterGoalEdit, readStoredPlan, toDateString } from '@fittrack/core';
 
@@ -105,7 +106,7 @@ export function GoalPaceScreen({ navigation }: { navigation: any }) {
             </Text>
           </View>
           <TouchableOpacity
-            onPress={() => navigation.getParent()?.navigate('Coach')}
+            onPress={() => { track('coach_entry_tapped', { source: 'goal_pace' }); navigation.getParent()?.navigate('MainTabs', { screen: 'Coach' }); }}
             style={[styles.applyBtn, { backgroundColor: colors.progress }]}
           >
             <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.canvas }}>Open coach chat</Text>
