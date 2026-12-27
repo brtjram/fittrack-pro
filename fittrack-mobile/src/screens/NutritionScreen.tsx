@@ -259,7 +259,7 @@ export function NutritionScreen({ navigation }: { navigation: any }) {
         </View>
       </ScrollView>
 
-      <CoachBubble colors={colors} onPress={() => { track('coach_entry_tapped', { source: 'bubble' }); navigation.navigate('Coach'); }} />
+      <CoachBubble colors={colors} onPress={() => { track('coach_entry_tapped', { source: 'bubble' }); navigation.getParent()?.navigate('Coach'); }} />
     </View>
   );
 }

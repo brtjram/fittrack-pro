@@ -12,7 +12,7 @@ its own over HTTP. Both use the same rules, in
 | --- | --- | --- |
 | `app_opened` | none | Once per launch, not on return from the background. May include launches iOS makes in the background for Health sync |
 | `screen_viewed` | `screen` (route name) | The visible screen changes. The sign-in screen isn't a route, so it isn't counted |
-| `coach_entry_tapped` | `source`: tab, bubble, today_card, settings, goal_pace | A coach entry point is tapped: the Coach tab, the "Ask Coach" pill, the Today card, or a Profile/goal-pace link |
+| `coach_entry_tapped` | `source`: bubble, today_card, settings, goal_pace (tab retired with the build-40 Coach tab; kept in the enum for historical events) | A coach entry point is tapped: the "Ask Coach" pill, the Today card, or a Profile/goal-pace link |
 | `coach_message_sent` | `source`: typed, suggestion | A coach message is sent, before the reply |
 | `coach_suggestion_tapped` | `suggestion` (fixed id) | A starter suggestion or quick reply is tapped |
 | `coach_plan_applied` | none | A coach reply arrives saying changes were applied. There is no Apply button: the server applies them itself |

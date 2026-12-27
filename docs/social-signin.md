@@ -40,6 +40,24 @@ opening a browser. expo-auth-session redirects to
 `com.brtjram.fittrackpro:/oauthredirect` (the app scheme = bundle id).
 No client secret is involved in the native flow.
 
+### Google on Android (Android parity goal, Phase 3)
+
+Apple sign-in is hidden on Android; Google + email only. The Android client
+id is config-driven and currently empty (`expo.extra.googleAndroidClientId`),
+so Google shows as unavailable on Android until:
+
+1. Get the signing SHA-1: `eas credentials` → Android → the keystore EAS
+   generated (Dec 26, 2026, first Android build) shows its SHA-1 fingerprint.
+2. console.cloud.google.com → APIs & Services → Credentials → Create
+   Credentials → OAuth client ID → Application type **Android**.
+3. Package name `com.brtjram.fittrackpro`, SHA-1 from step 1. Create, copy
+   the client ID.
+4. Put it in `fittrack-mobile/app.json` → `expo.extra.googleAndroidClientId`
+   and Vercel env `GOOGLE_ANDROID_CLIENT_ID` (server audience check already
+   reads it), then rebuild. Note: Play App Signing re-signs the app for the
+   store, so before public release also add the Play signing SHA-1 (Play
+   Console → App integrity) to the same OAuth client or create a second one.
+
 ## Notes
 
 - Existing email/password users keep working unchanged; Google users sign in natively and link by verified email.

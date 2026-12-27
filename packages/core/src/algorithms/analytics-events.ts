@@ -20,6 +20,8 @@ type NoProps = Record<never, never>;
 export interface AppAnalyticsEvents {
   app_opened: NoProps;
   screen_viewed: { screen: string };
+  // 'tab' retired when the build-40 Coach tab was reverted (five-slot bar);
+  // kept in the enum so historical events still validate.
   coach_entry_tapped: { source: 'tab' | 'bubble' | 'today_card' | 'settings' | 'goal_pace' };
   coach_message_sent: { source?: 'typed' | 'suggestion' };
   coach_plan_applied: NoProps;

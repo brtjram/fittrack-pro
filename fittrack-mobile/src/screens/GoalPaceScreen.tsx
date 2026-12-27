@@ -106,7 +106,7 @@ export function GoalPaceScreen({ navigation }: { navigation: any }) {
             </Text>
           </View>
           <TouchableOpacity
-            onPress={() => { track('coach_entry_tapped', { source: 'goal_pace' }); navigation.getParent()?.navigate('MainTabs', { screen: 'Coach' }); }}
+            onPress={() => { track('coach_entry_tapped', { source: 'goal_pace' }); navigation.getParent()?.navigate('Coach'); }}
             style={[styles.applyBtn, { backgroundColor: colors.progress }]}
           >
             <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.canvas }}>Open coach chat</Text>

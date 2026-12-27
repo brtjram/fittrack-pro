@@ -61,12 +61,17 @@ export interface VerifyOptions {
 }
 
 /**
- * Audiences a Google ID token may carry: the iOS OAuth client id (native
- * flow) and the web client id (Auth.js). Empty when Google is not set up.
+ * Audiences a Google ID token may carry: the iOS and Android OAuth client
+ * ids (native flows) and the web client id (Auth.js). Empty when Google is
+ * not set up.
  */
 export function googleAudiences(env: NodeJS.ProcessEnv = process.env): string[] {
-  return [env.GOOGLE_IOS_CLIENT_ID, env.GOOGLE_WEB_CLIENT_ID, env.AUTH_GOOGLE_ID]
-    .filter((v): v is string => !!v);
+  return [
+    env.GOOGLE_IOS_CLIENT_ID,
+    env.GOOGLE_ANDROID_CLIENT_ID,
+    env.GOOGLE_WEB_CLIENT_ID,
+    env.AUTH_GOOGLE_ID,
+  ].filter((v): v is string => !!v);
 }
 
 export function appleAudience(env: NodeJS.ProcessEnv = process.env): string {

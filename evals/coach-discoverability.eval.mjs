@@ -1,7 +1,9 @@
 // Coach discoverability (item 28): Dec 2026 user study — two users couldn't
-// find the coach behind an unlabeled sparkle bubble. Fix: Coach tab back in
-// the bar, labeled orange "Ask Coach" pill with glow + pulse-once, Today
-// card copy, and coach_entry_tapped {source} on every entry point.
+// find the coach behind an unlabeled sparkle bubble. Build 40 added a Coach
+// tab + labeled orange "Ask Coach" pill; Bharath then reverted the tab
+// (six slots threw off the bar's symmetry), so the pill + Today card carry
+// discoverability and Coach is a root-stack page again. coach_entry_tapped
+// {source} stays on every entry point ('tab' kept in the enum for history).
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { loadApp, readSource } from './lib/source.mjs';
@@ -18,27 +20,22 @@ const goalPace = readSource('fittrack-mobile/src/screens/GoalPaceScreen.tsx');
 const coachMode = readSource('fittrack-mobile/src/screens/CoachModeScreen.tsx');
 const colors = readSource('fittrack-mobile/src/theme/colors.ts');
 
-describe('coach tab', () => {
-  it('tab bar has all six slots in order, Log FAB kept', () => {
+describe('five-tab bar, Coach as root-stack page', () => {
+  it('tab bar has five slots in order, Log FAB centered, no Coach tab', () => {
     const names = [...nav.matchAll(/<Tab\.Screen\s+name="(\w+)"/g)].map((m) => m[1]);
-    assert.deepEqual(names, ['Today', 'Train', 'Log', 'Coach', 'Food', 'Progress']);
+    assert.deepEqual(names, ['Today', 'Train', 'Log', 'Food', 'Progress']);
+    assert.equal(names.indexOf('Log'), 2, 'Log FAB must be the center slot');
     assert.match(nav, /LogFabButton/);
+    assert.doesNotMatch(nav, /<Tab\.Screen\s+name="Coach"/);
   });
 
-  it('Coach tab renders ChatScreen with sparkle icon, label and a11y label', () => {
-    const coachTab = nav.slice(nav.indexOf('name="Coach"'), nav.indexOf('name="Food"'));
-    assert.match(coachTab, /component=\{ChatScreen\}/);
-    assert.match(coachTab, /<Sparkles size=\{21\}/);
-    assert.match(coachTab, /label="Coach"/);
-    assert.match(coachTab, /tabBarAccessibilityLabel: 'Coach'/);
+  it('Coach is a root-stack page rendering ChatScreen', () => {
+    assert.match(nav, /<RootStack\.Screen name="Coach" component=\{ChatScreen\} \/>/);
   });
 
-  it('no root-stack Coach page remains to shadow the tab', () => {
-    assert.doesNotMatch(nav, /RootStack\.Screen name="Coach"/);
-  });
-
-  it('chat screen has no back button (tab root) but keeps new-conversation', () => {
-    assert.doesNotMatch(chat, /accessibilityLabel="Back"/);
+  it('chat screen has a back button (pushed page) and keeps new-conversation', () => {
+    assert.match(chat, /accessibilityLabel="Back"/);
+    assert.match(chat, /onPress=\{\(\) => navigation\.goBack\(\)\}/);
     assert.match(chat, /accessibilityLabel="New conversation"/);
     assert.match(chat, /Your coach/);
   });
@@ -53,6 +50,12 @@ describe('Ask Coach pill', () => {
     assert.match(ui, /backgroundColor: colors\.signal, shadowColor: colors\.signal/);
     assert.match(ui, /halo/);
     assert.match(ui, /color: colors\.signalForeground/);
+  });
+
+  it('pill is mounted on Today, Food and Train', () => {
+    for (const [name, src] of [['Dashboard', dashboard], ['Nutrition', nutrition], ['Workouts', workouts]]) {
+      assert.match(src, /<CoachBubble /, `${name} is missing the Ask Coach pill`);
+    }
   });
 
   it('pulses only first-ever show, persisted, respecting Reduce Motion', () => {
@@ -80,22 +83,25 @@ describe('Ask Coach pill', () => {
 });
 
 describe('entry points + analytics', () => {
-  it('every entry navigates to the Coach tab and tracks its source', () => {
-    assert.match(nav, /tabPress: \(\) => track\('coach_entry_tapped', \{ source: 'tab' \}\)/);
-    assert.match(dashboard, /source: 'today_card' \}\); navigation\.navigate\('Coach'\)/);
-    assert.match(dashboard, /source: 'bubble' \}\); navigation\.navigate\('Coach'\)/);
-    assert.match(nutrition, /source: 'bubble' \}\); navigation\.navigate\('Coach'\)/);
-    assert.match(workouts, /source: 'bubble' \}\); navigation\.getParent\(\)\?\.navigate\('Coach'\)/);
-    assert.match(settings, /source: 'settings' \}\); navigation\.getParent\(\)\?\.navigate\('MainTabs', \{ screen: 'Coach' \}\)/);
-    assert.match(goalPace, /source: 'goal_pace' \}\); navigation\.getParent\(\)\?\.navigate\('MainTabs', \{ screen: 'Coach' \}\)/);
-    assert.match(coachMode, /source: 'settings' \}\); navigation\.getParent\(\)\?\.navigate\('MainTabs', \{ screen: 'Coach' \}\)/);
+  it('every entry navigates to the root-stack Coach page and tracks its source', () => {
+    // No tab entry any more; 'tab' survives only in the analytics enum.
+    assert.doesNotMatch(nav, /source: 'tab'/);
+    assert.match(dashboard, /source: 'today_card' \}\); navigation\.getParent\(\)\?\.navigate\('Coach'\)/);
+    assert.match(dashboard, /source: 'bubble' \}\); navigation\.getParent\(\)\?\.navigate\('Coach'\)/);
+    assert.match(nutrition, /source: 'bubble' \}\); navigation\.getParent\(\)\?\.navigate\('Coach'\)/);
+    // Workouts sits inside the Train stack: parent is the tab bar, its
+    // parent is the root stack that owns Coach.
+    assert.match(workouts, /source: 'bubble' \}\); navigation\.getParent\(\)\?\.getParent\(\)\?\.navigate\('Coach'\)/);
+    assert.match(settings, /source: 'settings' \}\); navigation\.getParent\(\)\?\.navigate\('Coach'\)/);
+    assert.match(goalPace, /source: 'goal_pace' \}\); navigation\.getParent\(\)\?\.navigate\('Coach'\)/);
+    assert.match(coachMode, /source: 'settings' \}\); navigation\.getParent\(\)\?\.navigate\('Coach'\)/);
   });
 
   it('Today card invites asking anything', () => {
     assert.match(dashboard, /Ask your coach anything/);
   });
 
-  it('sanitizer allows only the five sources, drops anything else', () => {
+  it('sanitizer allows the four live sources plus retired tab, drops anything else', () => {
     for (const source of ['tab', 'bubble', 'today_card', 'settings', 'goal_pace']) {
       assert.deepEqual(
         analytics.sanitizeAnalyticsProps('coach_entry_tapped', { source, email: 'a@b.c' }),

@@ -15,8 +15,8 @@ import { registerUser } from '../services/api';
 import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
 import {
-  signInWithApple, exchangeGoogleIdToken, googleConfigured,
-  googleIosClientId, googleWebClientId,
+  signInWithApple, exchangeGoogleIdToken, googleConfigured, appleSignInOffered,
+  googleIosClientId, googleAndroidClientId, googleWebClientId,
 } from '../services/social-auth';
 import { track } from '../services/analytics';
 
@@ -43,6 +43,7 @@ export function LoginScreen() {
 
   const [, googleResponse, promptGoogle] = Google.useIdTokenAuthRequest({
     iosClientId: googleIosClientId || undefined,
+    androidClientId: googleAndroidClientId || undefined,
     webClientId: googleWebClientId || undefined,
   });
 
@@ -107,10 +108,13 @@ export function LoginScreen() {
     setError('');
     track('login_started', { method: 'google' });
     if (!googleConfigured()) {
-      // Native-only (Bharath, Dec 26): no web fallback. If the iOS OAuth
-      // client id is missing from config, say so instead of opening a browser.
+      // Native-only (Bharath, Dec 26): no web fallback. If this platform's
+      // OAuth client id is missing from config, say so instead of opening
+      // a browser.
       track('login_failed', { method: 'google', reason: 'unavailable' });
-      setError('Google sign-in is not available right now. Please use Apple or email.');
+      setError(appleSignInOffered()
+        ? 'Google sign-in is not available right now. Please use Apple or email.'
+        : 'Google sign-in is not available right now. Please use email.');
       return;
     }
     setGoogleLoading(true);
@@ -169,17 +173,21 @@ export function LoginScreen() {
 
           {step === 'email' ? (
             <>
-              <PillButton
-                label={appleLoading ? 'Signing in…' : 'Continue with Apple'}
-                colors={colors}
-                tone="ink"
-                onPress={handleAppleSignIn}
-                disabled={appleLoading}
-                icon={appleLoading
-                  ? <ActivityIndicator size="small" color={colors.canvas} />
-                  : <AppleIcon color={colors.canvas} />}
-              />
-              <View style={{ height: 10 }} />
+              {appleSignInOffered() && (
+                <>
+                  <PillButton
+                    label={appleLoading ? 'Signing in…' : 'Continue with Apple'}
+                    colors={colors}
+                    tone="ink"
+                    onPress={handleAppleSignIn}
+                    disabled={appleLoading}
+                    icon={appleLoading
+                      ? <ActivityIndicator size="small" color={colors.canvas} />
+                      : <AppleIcon color={colors.canvas} />}
+                  />
+                  <View style={{ height: 10 }} />
+                </>
+              )}
               <TouchableOpacity
                 onPress={handleGoogleSignIn}
                 disabled={googleLoading}

@@ -2,10 +2,12 @@
 //
 // Apple: the system sheet (Face ID) returns an identity token; the server
 // verifies it and issues the usual mobile session token.
-// Google: expo-auth-session with the iOS OAuth client id from app.json
-// extra.googleIosClientId, native OS sheet only — no web fallback. If the
-// client id is missing, googleConfigured() is false and the login screen
-// shows Google as unavailable.
+// Google: expo-auth-session with the platform OAuth client id from app.json
+// extra (googleIosClientId / googleAndroidClientId), native OS sheet only —
+// no web fallback. If this platform's client id is missing,
+// googleConfigured() is false and the login screen shows Google as
+// unavailable. Apple sign-in is iOS-only; the login screen hides its button
+// on Android (Google + email there).
 import { Platform } from 'react-native';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import Constants from 'expo-constants';
@@ -19,11 +21,21 @@ export type SocialOutcome =
 const extra = Constants.expoConfig?.extra;
 export const googleIosClientId: string =
   process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ?? extra?.googleIosClientId ?? '';
+export const googleAndroidClientId: string =
+  process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID ?? extra?.googleAndroidClientId ?? '';
 export const googleWebClientId: string =
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? extra?.googleWebClientId ?? '';
 
-export function googleConfigured(): boolean {
-  return googleIosClientId.length > 0;
+/** True when this platform's native Google client id is configured. */
+export function googleConfigured(platform: string = Platform.OS): boolean {
+  if (platform === 'ios') return googleIosClientId.length > 0;
+  if (platform === 'android') return googleAndroidClientId.length > 0;
+  return false;
+}
+
+/** Apple sign-in exists only on iOS; hide its button elsewhere. */
+export function appleSignInOffered(platform: string = Platform.OS): boolean {
+  return platform === 'ios';
 }
 
 export async function signInWithApple(): Promise<SocialOutcome> {
