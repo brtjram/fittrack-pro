@@ -30,6 +30,10 @@ its own over HTTP. Both use the same rules, in
 | `login_started` | `method`: apple, google, email | A sign-in attempt began |
 | `login_completed` | `method`: apple, google, email; `is_new_user` | A sign-in succeeded (`is_new_user` when known: social first sign-in, email sign-up) |
 | `login_failed` | `method`: apple, google, email; `reason`: cancelled, invalid_credentials, account_exists, unavailable, network, unknown | A sign-in attempt failed or was dismissed |
+| `survey_shown` | `survey_id` (fixed id) | An in-app one-question survey card appeared. Local config, not PostHog surveys — see [feedback.md](feedback.md) |
+| `survey_answered` | `survey_id`, `answer` (fixed word) | A survey answer was tapped. The optional comment goes through feedback, never analytics |
+| `survey_dismissed` | `survey_id` | A survey card was dismissed without answering |
+| `feedback_submitted` (server) | `category`: bug, idea, other; `source`: profile, shake, survey; `has_screenshot` | Feedback was saved by `/api/feedback`. Never the message or screenshot |
 | `coach_tool_outcome` (server) | `tool`, `result`, `added_count`, `replaced_count`, `kept_count` (workouts) | The coach ran a tool in `/api/chat`. Counts are only for `schedule_workout_plan` |
 
 `food_logged` methods: `ai` is a photo or description, `search` includes tapping
@@ -46,8 +50,9 @@ review screen.
 - **Identity** is the internal user id. No person properties are set. Signing out
   resets it.
 - **Nothing automatic.** Tap and screen autocapture, session replay, app
-  lifecycle, crash and push capture, surveys, feature flags and location lookup
-  are off. A `before_send` filter also drops any event not in the table.
+  lifecycle, crash and push capture, PostHog surveys, feature flags and
+  location lookup are off. In-app micro-surveys are our own card + the
+  `survey_*` events above; they respect the same opt-out. A `before_send` filter also drops any event not in the table.
 - PostHog's SDK adds the device model, OS, app version, screen size and a session
   id to app events.
 

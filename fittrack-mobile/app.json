@@ -24,7 +24,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.brtjram.fittrackpro",
-      "buildNumber": "41",
+      "buildNumber": "42",
       "config": {
         "usesNonExemptEncryption": false
       },
@@ -63,7 +63,7 @@
         "backgroundColor": "#171613"
       },
       "package": "com.brtjram.fittrackpro",
-      "versionCode": 41,
+      "versionCode": 42,
       "permissions": [
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.WAKE_LOCK",
@@ -94,7 +94,13 @@
         }
       ],
       "expo-font",
-      "expo-apple-authentication"
+      "expo-apple-authentication",
+      [
+        "expo-sensors",
+        {
+          "motionPermission": "FitTrack Pro uses motion only to detect a shake, so you can send feedback by shaking your phone. Motion data is never stored or sent."
+        }
+      ]
     ],
     "extra": {
       "posthogKey": "phc_x59aSfZZWjyWzZLhooDDEKn8eB7dVVLRv8agEETjj2ut",

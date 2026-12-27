@@ -246,6 +246,26 @@ const statements = [
 
   `CREATE INDEX IF NOT EXISTS "AiUsageLog_userId_createdAt_idx" ON "AiUsageLog"("userId", "createdAt")`,
   `CREATE INDEX IF NOT EXISTS "AiUsageLog_createdAt_idx" ON "AiUsageLog"("createdAt")`,
+
+  // Added for tester feedback (queue item 30). Run this migration BEFORE
+  // merging the server change; /api/feedback 500s until the table exists.
+  `CREATE TABLE IF NOT EXISTS "Feedback" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "userId" TEXT NOT NULL,
+    "category" TEXT NOT NULL,
+    "message" TEXT NOT NULL,
+    "source" TEXT NOT NULL DEFAULT 'profile',
+    "screen" TEXT,
+    "platform" TEXT,
+    "appVersion" TEXT,
+    "buildNumber" TEXT,
+    "screenshotPath" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "Feedback_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+  )`,
+
+  `CREATE INDEX IF NOT EXISTS "Feedback_userId_createdAt_idx" ON "Feedback"("userId", "createdAt")`,
+  `CREATE INDEX IF NOT EXISTS "Feedback_createdAt_idx" ON "Feedback"("createdAt")`,
 ];
 
 async function migrate() {

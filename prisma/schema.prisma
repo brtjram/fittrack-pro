@@ -37,6 +37,7 @@ model User {
   progressPhotos          ProgressPhoto[]
   avatar                  Avatar?
   mcpReadToken            McpReadToken?
+  feedback                Feedback[]
 }
 
 model Account {
@@ -396,4 +397,26 @@ model NotificationPreferences {
   updatedAt             DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// Tester feedback from the app (Profile -> Send feedback, shake, survey
+// comment). Context is version/build/platform/route only, never health
+// values. Screenshot is a private Vercel Blob, like avatars/progress photos.
+model Feedback {
+  id             String   @id @default(cuid())
+  userId         String
+  category       String   // 'bug' | 'idea' | 'other'
+  message        String
+  source         String   @default("profile") // 'profile' | 'shake' | 'survey'
+  screen         String?
+  platform       String?
+  appVersion     String?
+  buildNumber    String?
+  screenshotPath String?
+  createdAt      DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
 }

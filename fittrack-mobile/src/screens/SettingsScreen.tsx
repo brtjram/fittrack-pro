@@ -3,7 +3,7 @@ import { View, Text, ScrollView, TouchableOpacity, Alert, Linking, ActivityIndic
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Pencil, User, Target, Dumbbell, Ruler, Heart, Bell, Flame, Download,
-  ExternalLink, LogOut, ChevronLeft, Sparkles, Bot, ChartColumn,
+  ExternalLink, LogOut, ChevronLeft, Sparkles, Bot, ChartColumn, MessageSquare, Vibrate,
 } from 'lucide-react-native';
 import Constants from 'expo-constants';
 import { useTheme } from '../theme/useTheme';
@@ -14,6 +14,7 @@ import { Avatar } from '../components/Avatar';
 import { SectionLabel, ListGroup, ListRow } from '../components/ui';
 import * as api from '../services/api';
 import { isAnalyticsOptedOut, setAnalyticsOptedOut, track } from '../services/analytics';
+import { isShakeFeedbackEnabled, setShakeFeedbackEnabled } from '../services/feedback';
 import { getHealthKitStatus } from '../services/healthkit';
 import { calculateMacroTargets } from '@fittrack/core/src/algorithms/macro-calculator';
 import { applyAdaptiveAdjustment, calculateAdaptiveAdjustment, plannedPace } from '@fittrack/core';
@@ -60,6 +61,7 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
   const [challenge, setChallenge] = useState<TransformationChallenge | null>(null);
   const [applying, setApplying] = useState(false);
   const [shareUsage, setShareUsage] = useState<boolean | null>(null); // null: loading
+  const [shakeFeedback, setShakeFeedback] = useState<boolean | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -83,6 +85,7 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => { isAnalyticsOptedOut().then((optedOut) => setShareUsage(!optedOut)); }, []);
+  useEffect(() => { isShakeFeedbackEnabled().then(setShakeFeedback); }, []);
   useEffect(() => {
     const unsub = navigation.addListener('focus', () => { load(); refreshAvatar(); });
     return unsub;
@@ -293,6 +296,21 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
 
       <View style={styles.sectionHeaderRow}><SectionLabel colors={colors}>About</SectionLabel></View>
       <ListGroup colors={colors} style={styles.groupMargin}>
+        <ListRow colors={colors} icon={<MessageSquare size={17} color={colors.signal} />} title="Send feedback"
+          subtitle="Bug, idea, or anything confusing"
+          onPress={() => navigation.getParent()?.navigate('Feedback', { source: 'profile', originScreen: 'ProfileMain' })} />
+        <ListRow colors={colors} icon={<Vibrate size={17} color={colors.mutedStrong} />} title="Shake to send feedback" chevron={false}
+          subtitle="Shake the phone anywhere except workouts and logging"
+          right={(
+            <Switch
+              value={shakeFeedback ?? true}
+              onValueChange={(v) => { setShakeFeedback(v); void setShakeFeedbackEnabled(v); }}
+              disabled={shakeFeedback === null}
+              accessibilityLabel="Shake to send feedback"
+              trackColor={{ false: colors.surfaceInset, true: 'rgba(201,232,74,0.4)' }}
+              thumbColor={shakeFeedback ? colors.progress : colors.mutedForeground}
+            />
+          )} />
         <ListRow colors={colors} title="Privacy policy" chevron={false}
           right={<ExternalLink size={15} color={colors.mutedStrong} />}
           onPress={() => Linking.openURL('https://your-app.vercel.app/privacy-policy.html')} />

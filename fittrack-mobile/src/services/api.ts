@@ -669,3 +669,29 @@ export async function getFoodByBarcode(code: string): Promise<FoodItem | null> {
   if (!res.ok) return null;
   return res.json();
 }
+
+// ==================== Tester feedback ====================
+
+export interface FeedbackPayload {
+  category: 'bug' | 'idea' | 'other';
+  message: string;
+  source: 'profile' | 'shake' | 'survey';
+  screen?: string;
+  platform?: string;
+  appVersion?: string;
+  buildNumber?: string;
+  screenshot?: { image: string; mediaType: 'image/jpeg' | 'image/png' };
+}
+
+export async function submitFeedback(
+  payload: FeedbackPayload,
+  headers: Record<string, string> = {},
+): Promise<{ id: string }> {
+  const res = await apiFetch('/api/feedback', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  await throwIfNotOk(res, 'Could not send feedback');
+  return res.json() as Promise<{ id: string }>;
+}
