@@ -222,7 +222,7 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
               </TouchableOpacity>
             )}
             {profile?.goal === 'ai_coach' && (
-              <TouchableOpacity onPress={() => navigation.getParent()?.navigate('Coach')}>
+              <TouchableOpacity onPress={() => { track('coach_entry_tapped', { source: 'settings' }); navigation.getParent()?.navigate('MainTabs', { screen: 'Coach' }); }}>
                 <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 12, color: colors.signal }}>Open coach chat</Text>
               </TouchableOpacity>
             )}

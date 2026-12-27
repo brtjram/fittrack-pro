@@ -20,6 +20,7 @@ type NoProps = Record<never, never>;
 export interface AppAnalyticsEvents {
   app_opened: NoProps;
   screen_viewed: { screen: string };
+  coach_entry_tapped: { source: 'tab' | 'bubble' | 'today_card' | 'settings' | 'goal_pace' };
   coach_message_sent: { source?: 'typed' | 'suggestion' };
   coach_plan_applied: NoProps;
   coach_suggestion_tapped: { suggestion: AnalyticsSuggestion };
@@ -63,6 +64,7 @@ const outcome = oneOf('success', 'failure');
 export const ANALYTICS_EVENTS: Checks = {
   app_opened: {},
   screen_viewed: { screen: isRouteName },
+  coach_entry_tapped: { source: oneOf('tab', 'bubble', 'today_card', 'settings', 'goal_pace') },
   coach_message_sent: { source: oneOf('typed', 'suggestion') },
   coach_plan_applied: {},
   coach_suggestion_tapped: {

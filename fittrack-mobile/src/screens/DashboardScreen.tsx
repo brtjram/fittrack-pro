@@ -15,6 +15,7 @@ import { Ring, Sparkline, SectionLabel, CoachBubble } from '../components/ui';
 import { HeroVisual } from '../components/HeroVisual';
 import { CalorieDeficitCard } from '../components/CalorieDeficitCard';
 import * as api from '../services/api';
+import { track } from '../services/analytics';
 import { getLastHealthSyncDate } from '../services/healthkit';
 import { calculateMacroTargets } from '@fittrack/core/src/algorithms/macro-calculator';
 import { analyzeActivity, shouldSuggestRestDay } from '@fittrack/core/src/algorithms/activity-analyzer';
@@ -426,14 +427,13 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
         )}
       </TouchableOpacity>
 
-      {/* Coach entry point — Coach gave up its tab slot to Progress, so this
-          nudge (previously a static, non-tappable tip) is now the way in
-          from Home: real insight text plus a clear "there's more, tap
-          through" affordance, not just a passive card. */}
+      {/* Coach entry card — Coach has its tab back (Dec 2026 study), and
+          this card stays as the contextual way in from Today: real insight
+          text plus a clear "ask anything" affordance. */}
       <TouchableOpacity
         style={[styles.coachCard, { backgroundColor: colors.surface }]}
         activeOpacity={0.8}
-        onPress={() => navigation.getParent()?.navigate('Coach')}
+        onPress={() => { track('coach_entry_tapped', { source: 'today_card' }); navigation.navigate('Coach'); }}
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -453,11 +453,11 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
           </Text>
         )}
         <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 11.5, color: colors.signal, marginTop: 12 }}>
-          Ask your coach →
+          Ask your coach anything →
         </Text>
       </TouchableOpacity>
     </ScrollView>
-    <CoachBubble colors={colors} onPress={() => navigation.getParent()?.navigate('Coach')} />
+    <CoachBubble colors={colors} onPress={() => { track('coach_entry_tapped', { source: 'bubble' }); navigation.navigate('Coach'); }} />
     </View>
   );
 }

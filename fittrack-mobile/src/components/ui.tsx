@@ -2,11 +2,12 @@
 // grouped list rows, rings, sparklines, pills. Keeps every screen's markup
 // close to the design doc instead of re-deriving these primitives per file.
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, TouchableOpacity, TextInput, StyleSheet, Animated, PanResponder } from 'react-native';
+import { View, Text, TouchableOpacity, TextInput, StyleSheet, Animated, PanResponder, AccessibilityInfo } from 'react-native';
 import Svg, { Circle, Path, Line, Rect } from 'react-native-svg';
 import { ChevronRight, Check, Trash2, Sparkles } from 'lucide-react-native';
 import { Fonts } from '../theme/fonts';
 import type { ThemeColors } from '../theme/colors';
+import { getValue, saveValue } from '../services/auth-storage';
 
 // Small numeric value shown in a rounded "bubble", tap to edit — the value
 // chips used throughout the auto-apply profile drill-in screens (no Save
@@ -43,31 +44,67 @@ const bubbleStyles = StyleSheet.create({
   wrap: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 7, justifyContent: 'flex-end' },
 });
 
-// Persistent floating entry point into Coach on Today/Train/Food — Coach
-// gave up its tab slot to Progress, and the Home card alone still only
-// helps if you're on Today and scrolled down to it. Deliberately the
-// quieter of the app's two floating elements: outlined/surface-fill (not a
-// solid signal circle) so the center Log FAB stays the obvious primary
-// action, with the accent living in the icon color instead of the bubble.
-// Screens that render this need to leave matching bottom padding on their
-// scrollable content — see the paddingBottom bump next to each usage — so
-// it never rests on top of real content (list rows, in particular ones
-// with a swipe-to-delete action on their right edge).
+// Persistent floating entry point into Coach on Today/Train/Food. Dec 2026
+// user study: the old unlabeled sparkle circle read as decoration — two
+// users couldn't find the coach. Now a labeled orange "Ask Coach" pill
+// with a backlit glow (signal-colored shadow + halo), matching the Log
+// FAB's accent so it reads as "the AI thing". Coach also has its tab back;
+// this pill is the in-context shortcut. Screens that render this leave
+// matching bottom padding on scrollable content (see each usage).
 //
 // `bottom: 16` is relative to each tab screen's own root view — that view's
-// bottom edge already sits at the tab bar's top edge (the bar is a sibling
-// rendered outside every tab's content area, not inside it), so this reads
-// as "16pt above the tab bar" without needing to add the bar's own height.
+// bottom edge already sits at the tab bar's top edge, so this reads as
+// "16pt above the tab bar" without adding the bar's own height.
+//
+// Pulse: gentle scale pulse the first time the pill is ever shown, then
+// never again (persisted flag), and never under Reduce Motion. Constant
+// animation would annoy and spend the "pop" it exists to create.
+const COACH_PILL_SEEN_KEY = 'coach_pill_seen';
+
 export function CoachBubble({ colors, onPress }: { colors: ThemeColors; onPress: () => void }) {
+  const scale = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        if ((await getValue(COACH_PILL_SEEN_KEY)) === 'true') return;
+        await saveValue(COACH_PILL_SEEN_KEY, 'true');
+        if (cancelled || (await AccessibilityInfo.isReduceMotionEnabled())) return;
+        Animated.sequence([
+          Animated.timing(scale, { toValue: 1.07, duration: 420, useNativeDriver: true }),
+          Animated.timing(scale, { toValue: 1, duration: 420, useNativeDriver: true }),
+          Animated.timing(scale, { toValue: 1.07, duration: 420, useNativeDriver: true }),
+          Animated.timing(scale, { toValue: 1, duration: 420, useNativeDriver: true }),
+        ]).start();
+      } catch {
+        // Storage/motion check failing just means no pulse — never block entry.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [scale]);
+
   return (
-    <TouchableOpacity
-      onPress={onPress}
-      activeOpacity={0.8}
-      hitSlop={4}
-      style={[coachBubbleStyles.wrap, { backgroundColor: colors.surfaceRaised, borderColor: colors.hairline }]}
-    >
-      <Sparkles size={20} color={colors.signal} strokeWidth={2.1} />
-    </TouchableOpacity>
+    <Animated.View style={[coachBubbleStyles.wrap, { transform: [{ scale }] }]}>
+      {/* Backlit halo behind the pill */}
+      <View
+        pointerEvents="none"
+        style={[coachBubbleStyles.halo, { backgroundColor: colors.signal }]}
+      />
+      <TouchableOpacity
+        onPress={onPress}
+        activeOpacity={0.85}
+        hitSlop={4}
+        accessibilityRole="button"
+        accessibilityLabel="Ask Coach"
+        accessibilityHint="Opens your AI coach chat"
+        style={[coachBubbleStyles.pill, { backgroundColor: colors.signal, shadowColor: colors.signal }]}
+      >
+        <Sparkles size={17} color={colors.signalForeground} strokeWidth={2.3} />
+        <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.signalForeground }}>
+          Ask Coach
+        </Text>
+      </TouchableOpacity>
+    </Animated.View>
   );
 }
 
@@ -76,18 +113,25 @@ const coachBubbleStyles = StyleSheet.create({
     position: 'absolute',
     right: 16,
     bottom: 16,
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.35,
-    shadowRadius: 16,
-    elevation: 8,
     zIndex: 20,
+  },
+  halo: {
+    position: 'absolute',
+    left: -6, right: -6, top: -6, bottom: -6,
+    borderRadius: 30,
+    opacity: 0.28,
+  },
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    height: 48,
+    paddingHorizontal: 18,
+    borderRadius: 24,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.55,
+    shadowRadius: 18,
+    elevation: 10,
   },
 });
 

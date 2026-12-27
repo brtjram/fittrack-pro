@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  ArrowUp, ArrowUpRight, Sparkles, Check, ChevronDown, ChevronUp, ChevronLeft,
+  ArrowUp, ArrowUpRight, Sparkles, Check, ChevronDown, ChevronUp,
   Utensils, TrendingUp, Activity, CalendarDays, PencilLine, SquarePen,
 } from 'lucide-react-native';
 import { useTheme } from '../theme/useTheme';
@@ -197,18 +197,8 @@ export function ChatScreen({ navigation }: { navigation: any }) {
     >
       <View style={{ paddingTop: insets.top + 12, paddingHorizontal: 20, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: colors.hairline }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          {/* Coach is a pushed screen (opened from Today or a profile drill-in),
-              not a tab root, so unlike the old tab version it needs its own
-              way back. */}
-          <TouchableOpacity
-            onPress={() => navigation.goBack()}
-            accessibilityRole="button"
-            accessibilityLabel="Back"
-            hitSlop={8}
-            style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface }}
-          >
-            <ChevronLeft size={19} color={colors.ink} />
-          </TouchableOpacity>
+          {/* Coach is a tab root again (Dec 2026 discoverability fix), so
+              no back button — the tab bar is the way out. */}
           <View style={{ flex: 1 }}>
             <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 16, color: colors.ink }}>Your coach</Text>
             <Text style={{ fontFamily: Fonts.sans, fontSize: 12, color: colors.mutedForeground, marginTop: 1 }}>
