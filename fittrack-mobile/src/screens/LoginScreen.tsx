@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity,
   KeyboardAvoidingView, Platform, ActivityIndicator,
-  ScrollView, StyleSheet, Linking, Alert,
+  ScrollView, StyleSheet, Linking,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { Mail } from 'lucide-react-native';
@@ -12,6 +12,15 @@ import { Fonts } from '../theme/fonts';
 import { PillButton } from '../components/ui';
 import { LogoMark } from '../components/Logo';
 import { registerUser } from '../services/api';
+import * as Google from 'expo-auth-session/providers/google';
+import * as WebBrowser from 'expo-web-browser';
+import {
+  signInWithApple, exchangeGoogleIdToken, googleConfigured,
+  googleIosClientId, googleWebClientId,
+} from '../services/social-auth';
+import { track } from '../services/analytics';
+
+WebBrowser.maybeCompleteAuthSession();
 
 const API_BASE = __DEV__
   ? 'http://localhost:3000'
@@ -20,7 +29,7 @@ const API_BASE = __DEV__
 type Step = 'email' | 'password';
 
 export function LoginScreen() {
-  const { login } = useAuth();
+  const { login, loginWithToken } = useAuth();
   const { colors } = useTheme();
   const [step, setStep] = useState<Step>('email');
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
@@ -29,7 +38,38 @@ export function LoginScreen() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [appleLoading, setAppleLoading] = useState(false);
   const [error, setError] = useState('');
+
+  const [, googleResponse, promptGoogle] = Google.useIdTokenAuthRequest({
+    iosClientId: googleIosClientId || undefined,
+    webClientId: googleWebClientId || undefined,
+  });
+
+  useEffect(() => {
+    if (!googleResponse) return;
+    if (googleResponse.type === 'success') {
+      const idToken = googleResponse.params.id_token;
+      if (!idToken) {
+        setGoogleLoading(false);
+        setError('Google sign-in did not return a token. Please try again.');
+        return;
+      }
+      exchangeGoogleIdToken(idToken)
+        .then(async (result) => {
+          track('login_completed', { method: 'google' });
+          await loginWithToken(result.token, result.user);
+        })
+        .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Google sign-in failed.'))
+        .finally(() => setGoogleLoading(false));
+    } else {
+      // Dismissed or failed in the browser sheet: back to the form quietly.
+      setGoogleLoading(false);
+      if (googleResponse.type === 'error') {
+        setError('Google sign-in failed. Please try again.');
+      }
+    }
+  }, [googleResponse, loginWithToken]);
 
   const continueWithEmail = () => {
     if (!email.trim() || !email.includes('@')) { setError('Enter a valid email address.'); return; }
@@ -47,6 +87,7 @@ export function LoginScreen() {
     try {
       if (mode === 'signup') await registerUser(name.trim(), email, password);
       await login(email, password);
+      track('login_completed', { method: 'email' });
     } catch (e: unknown) {
       if (mode === 'signup' && e instanceof Error && e.message.includes('already exists')) {
         setError('An account with this email already exists. Try signing in instead.');
@@ -59,17 +100,42 @@ export function LoginScreen() {
   };
 
   const handleGoogleSignIn = () => {
-    setGoogleLoading(true);
     setError('');
-    Linking.openURL(`${API_BASE}/mobile-auth`).catch(() => {
-      setError('Could not open Google sign-in. Please try again.');
+    if (!googleConfigured()) {
+      // Native Google needs an iOS OAuth client id (app.json extra); until
+      // it is configured, keep the existing web flow.
+      setGoogleLoading(true);
+      Linking.openURL(`${API_BASE}/mobile-auth`).catch(() => {
+        setError('Could not open Google sign-in. Please try again.');
+        setGoogleLoading(false);
+      });
+      setTimeout(() => setGoogleLoading(false), 3000);
+      return;
+    }
+    setGoogleLoading(true);
+    promptGoogle().catch(() => {
       setGoogleLoading(false);
+      setError('Could not open Google sign-in. Please try again.');
     });
-    setTimeout(() => setGoogleLoading(false), 3000);
   };
 
-  const handleAppleSignIn = () => {
-    Alert.alert('Sign in with Apple', 'Coming soon.');
+  const handleAppleSignIn = async () => {
+    setError('');
+    setAppleLoading(true);
+    try {
+      const outcome = await signInWithApple();
+      if (outcome.status === 'signed_in') {
+        track('login_completed', { method: 'apple' });
+        await loginWithToken(outcome.result.token, outcome.result.user);
+      } else if (outcome.status === 'unconfigured') {
+        setError('Sign in with Apple is not available on this device.');
+      }
+      // cancelled: user dismissed the sheet, stay quiet.
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Apple sign-in failed. Please try again.');
+    } finally {
+      setAppleLoading(false);
+    }
   };
 
   return (
@@ -98,11 +164,14 @@ export function LoginScreen() {
           {step === 'email' ? (
             <>
               <PillButton
-                label="Continue with Apple"
+                label={appleLoading ? 'Signing in…' : 'Continue with Apple'}
                 colors={colors}
                 tone="ink"
                 onPress={handleAppleSignIn}
-                icon={<AppleIcon color={colors.canvas} />}
+                disabled={appleLoading}
+                icon={appleLoading
+                  ? <ActivityIndicator size="small" color={colors.canvas} />
+                  : <AppleIcon color={colors.canvas} />}
               />
               <View style={{ height: 10 }} />
               <TouchableOpacity

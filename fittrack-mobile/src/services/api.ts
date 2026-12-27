@@ -64,6 +64,31 @@ export async function registerUser(name: string, email: string, password: string
   }
 }
 
+export interface SocialLoginResult {
+  token: string;
+  user: { id: string; name: string; email: string; image?: string };
+  isNewUser?: boolean;
+  linked?: boolean;
+}
+
+/** Native Apple/Google sign-in: server verifies the provider token. */
+export async function loginWithSocial(
+  provider: 'apple' | 'google',
+  identityToken: string,
+  name?: string,
+): Promise<SocialLoginResult> {
+  const res = await fetch(`${API_BASE}/api/auth/social`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider, identityToken, name }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || 'Sign-in failed. Please try again.');
+  }
+  return res.json() as Promise<SocialLoginResult>;
+}
+
 export async function loginWithCredentials(email: string, password: string) {
   const res = await fetch(`${API_BASE}/api/auth/mobile-token`, {
     method: 'POST',

@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { AppState } from 'react-native';
 import { loginWithCredentials, setUnauthorizedHandler } from '../services/api';
 import { saveToken, getToken, removeToken, saveUser, getUser, removeUser } from '../services/auth-storage';
 
@@ -29,7 +30,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    (async () => {
+    let waiting: { remove: () => void } | undefined;
+    const restore = async () => {
       try {
         const [token, stored] = await Promise.all([getToken(), getUser()]);
         if (token && stored) {
@@ -37,10 +39,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       } catch (e) {
         console.warn('Failed to restore auth session:', e);
-      } finally {
-        setLoading(false);
+        // iOS can launch the app in the background (Health sync) while the phone
+        // is locked, when SecureStore can't be read. Giving up here would show
+        // the login screen to a signed-in user, so try again once it's opened.
+        if (AppState.currentState !== 'active') {
+          waiting = AppState.addEventListener('change', (state) => {
+            if (state !== 'active') return;
+            waiting?.remove();
+            restore();
+          });
+          return;
+        }
       }
-    })();
+      setLoading(false);
+    };
+    restore();
+    return () => waiting?.remove();
   }, []);
 
   const login = useCallback(async (email: string, password: string) => {

@@ -33,7 +33,7 @@ const VALID = {
   coach_suggestion_tapped: { suggestion: 'plan_two_weeks' }, coach_new_conversation: {}, food_logged: { method: 'barcode', meal: 'lunch' },
   workout_completed: {}, workout_rescheduled: { kind: 'swap' }, weigh_in_logged: {}, healthkit_sync: { result: 'success', sample_count: 7 },
   healthkit_backfill: { result: 'failure', entry_count: 0 }, avatar_updated: { action: 'removed' }, adaptive_plan_applied: {},
-  analytics_opt_out_changed: { opted_out: false },
+  analytics_opt_out_changed: { opted_out: false }, login_completed: { method: 'apple' },
   coach_tool_outcome: { tool: 'schedule_workout_plan', result: 'success', added_count: 5, replaced_count: 3, kept_count: 0 },
 };
 

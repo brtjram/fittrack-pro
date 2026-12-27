@@ -24,7 +24,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.brtjram.fittrackpro",
-      "buildNumber": "37",
+      "buildNumber": "38",
       "config": {
         "usesNonExemptEncryption": false
       },
@@ -50,8 +50,12 @@
       },
       "entitlements": {
         "com.apple.developer.healthkit": true,
-        "com.apple.developer.healthkit.background-delivery": true
-      }
+        "com.apple.developer.healthkit.background-delivery": true,
+        "com.apple.developer.applesignin": [
+          "Default"
+        ]
+      },
+      "usesAppleSignIn": true
     },
     "android": {
       "adaptiveIcon": {
@@ -87,14 +91,17 @@
           "cameraPermission": "FitTrack Pro uses your camera to photograph meals so it can estimate calories and macros, and to take progress and profile photos."
         }
       ],
-      "expo-font"
+      "expo-font",
+      "expo-apple-authentication"
     ],
     "extra": {
       "posthogKey": "phc_x59aSfZZWjyWzZLhooDDEKn8eB7dVVLRv8agEETjj2ut",
       "posthogHost": "https://us.i.posthog.com",
       "eas": {
         "projectId": "7245cad8-04f3-485f-93ea-e933df52dd22"
-      }
+      },
+      "googleIosClientId": "",
+      "googleWebClientId": ""
     },
     "owner": "brtjram"
   }
