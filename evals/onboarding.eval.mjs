@@ -339,6 +339,7 @@ describe(`onboarding: wiring [${TARGET}]`, () => {
   it('equipment has a column, a migration and coach visibility', () => {
     assert.match(readSource('prisma/schema.prisma'), /equipment\s+String\?/);
     assert.match(readSource('scripts/migrate-fitness-tables.mjs'), /ADD COLUMN "equipment" TEXT/);
-    assert.match(readSource('src/app/api/chat/route.ts'), /profile\.equipment/);
+    assert.match(readSource('src/app/api/chat/route.ts'), /buildCoachProfileContext\(profile\)/);
+    assert.match(readSource('src/lib/algorithms/coach-context.ts'), /profile\.equipment/);
   });
 });

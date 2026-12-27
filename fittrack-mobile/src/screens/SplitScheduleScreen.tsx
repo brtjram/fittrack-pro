@@ -5,9 +5,10 @@ import { ChevronLeft, Check } from 'lucide-react-native';
 import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
 import { SegmentedControl, AppliedBanner } from '../components/ui';
+import { FinishSetupScreen, ProfileLoadErrorScreen } from '../components/FinishSetupPrompt';
 import * as api from '../services/api';
-import type { UserProfile, WorkoutSplit } from '@fittrack/core';
-import { getWorkoutPlan, getExerciseById } from '@fittrack/core';
+import type { ProfilePresence, UserProfile, WorkoutSplit } from '@fittrack/core';
+import { canUpdateExistingProfile, getWorkoutPlan, getExerciseById } from '@fittrack/core';
 
 const SPLIT_OPTIONS: { value: WorkoutSplit; label: string; desc: string }[] = [
   { value: 'ppl', label: 'Push / Pull / Legs', desc: 'each muscle ~1.7x a week' },
@@ -29,22 +30,28 @@ export function SplitScheduleScreen({ navigation }: { navigation: any }) {
   const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [presence, setPresence] = useState<ProfilePresence>('unknown');
   const [applied, setApplied] = useState(false);
 
-  useEffect(() => {
-    api.getUserProfile().then((p) => {
-      setProfile(p ?? api.DEFAULT_PROFILE);
+  const load = useCallback(() => {
+    setLoading(true);
+    api.getUserProfileState().then(({ presence: p, profile: prof }) => {
+      setPresence(p);
+      setProfile(prof ?? null);
       setLoading(false);
     });
   }, []);
+  useEffect(() => { load(); }, [load]);
 
   const commit = useCallback(async (patch: Partial<UserProfile>) => {
-    if (!profile) return;
+    if (!canUpdateExistingProfile(profile)) return;
     const next = { ...profile, ...patch };
     setProfile(next);
     setApplied(false);
     try {
-      await api.saveUserProfile({ ...next, id: profile.id });
+      // Existing profiles only: a toggle before setup must never create
+      // a fictional profile (audit finding #10).
+      await api.saveExistingProfile(profile, next);
       setApplied(true);
     } catch {
       setProfile(profile);
@@ -74,12 +81,24 @@ export function SplitScheduleScreen({ navigation }: { navigation: any }) {
     });
   }, [profile, selectedDays]);
 
-  if (loading || !profile) {
+  if (loading) {
     return (
       <View style={[styles.centered, { backgroundColor: colors.canvas }]}>
         <ActivityIndicator size="large" color={colors.signal} />
       </View>
     );
+  }
+  if (presence === 'missing') {
+    return (
+      <FinishSetupScreen
+        title="Split & schedule"
+        body="Your split and training days are part of your setup answers. Finish setup first, then adjust them here."
+        onBack={() => navigation.goBack()}
+      />
+    );
+  }
+  if (!profile) {
+    return <ProfileLoadErrorScreen title="Split & schedule" onBack={() => navigation.goBack()} onRetry={load} />;
   }
 
   const plan = getWorkoutPlan(profile.preferredSplit);

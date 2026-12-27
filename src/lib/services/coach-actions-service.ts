@@ -4,7 +4,7 @@ import { getChallengePhase } from '@/lib/algorithms/challenge-phases';
 import { computeStepTarget } from '@/lib/algorithms/step-target';
 import { getWorkoutPlan } from '@/lib/data/workout-templates';
 import { describeSchedule, hasProgress, scheduleChanged, type ScheduleOptions } from '@/lib/algorithms/schedule-plan';
-import { getSplitOffsets, getUserToday, scheduleCardioSessions, scheduleWorkouts, type CardioSessionInput } from './workout-plan-service';
+import { getTrainingOffsets, getUserToday, scheduleCardioSessions, scheduleWorkouts, type CardioSessionInput } from './workout-plan-service';
 import { toCalcUserProfile } from './fitness-profile-adapter';
 import { addCoachMemory } from './coach-memory-service';
 import type { FitnessProfile } from '@/generated/prisma/client';
@@ -256,7 +256,7 @@ export async function applyTransformationChallengePhaseAction(
   });
   current = nutritionResult.profile;
 
-  const trainingOffsets = getWorkoutPlan(current.preferredSplit) ? getSplitOffsets(current.preferredSplit) : [1, 3, 5];
+  const trainingOffsets = getWorkoutPlan(current.preferredSplit) ? getTrainingOffsets(current) : [1, 3, 5];
   const cardioGap = Math.max(0, phase.targets.workoutsPerWeek - trainingOffsets.length);
   const availableOffsets = [0, 1, 2, 3, 4, 5, 6].filter((offset) => !trainingOffsets.includes(offset));
   const cardioSessions: CardioSessionInput[] = availableOffsets.slice(0, cardioGap).map((offset) => ({

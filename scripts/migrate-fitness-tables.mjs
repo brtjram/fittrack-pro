@@ -269,6 +269,47 @@ const statements = [
 
   `CREATE INDEX IF NOT EXISTS "Feedback_userId_createdAt_idx" ON "Feedback"("userId", "createdAt")`,
   `CREATE INDEX IF NOT EXISTS "Feedback_createdAt_idx" ON "Feedback"("createdAt")`,
+
+  // Added for real password reset (audit finding #2). Run this migration
+  // BEFORE merging/deploying the server change; /api/auth/forgot-password,
+  // /api/auth/reset-password and DELETE /api/account touch this table.
+  `CREATE TABLE IF NOT EXISTS "PasswordResetToken" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "userId" TEXT NOT NULL,
+    "tokenHash" TEXT NOT NULL,
+    "expiresAt" DATETIME NOT NULL,
+    "usedAt" DATETIME,
+    "attempts" INTEGER NOT NULL DEFAULT 0,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "PasswordResetToken_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+  )`,
+
+  `CREATE INDEX IF NOT EXISTS "PasswordResetToken_userId_createdAt_idx" ON "PasswordResetToken"("userId", "createdAt")`,
+  `CREATE INDEX IF NOT EXISTS "PasswordResetToken_tokenHash_idx" ON "PasswordResetToken"("tokenHash")`,
+
+  // Added for off-plan workouts (queue item 41): exercise logged by hand or
+  // imported from Apple Health. Run this migration BEFORE merging the server
+  // change; /api/fitness/activity-logs 500s until the table exists (the coach
+  // chat reads it defensively and keeps working without it).
+  `CREATE TABLE IF NOT EXISTS "ActivityLog" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "userId" TEXT NOT NULL,
+    "date" TEXT NOT NULL,
+    "type" TEXT NOT NULL,
+    "durationMin" INTEGER NOT NULL,
+    "distanceKm" REAL,
+    "intensity" TEXT,
+    "source" TEXT NOT NULL DEFAULT 'manual',
+    "startedAt" TEXT,
+    "externalId" TEXT,
+    "notes" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "ActivityLog_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+  )`,
+
+  `CREATE UNIQUE INDEX IF NOT EXISTS "ActivityLog_userId_externalId_key" ON "ActivityLog"("userId", "externalId")`,
+  `CREATE INDEX IF NOT EXISTS "ActivityLog_userId_date_idx" ON "ActivityLog"("userId", "date")`,
 ];
 
 async function migrate() {

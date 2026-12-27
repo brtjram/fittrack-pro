@@ -1,7 +1,7 @@
 import type {
   UserProfile, WorkoutSession, PersonalRecord,
   FoodLogEntry, WeightEntry, DailyActivity,
-  NutritionAdjustment, FoodItem, DateMove,
+  NutritionAdjustment, FoodItem, DateMove, ProfilePresence, ActivityLog,
 } from '@fittrack/core';
 import { getToken } from './auth-storage';
 import { avatarImagePath, avatarUploadBody } from './avatar';
@@ -102,27 +102,98 @@ export async function loginWithCredentials(email: string, password: string) {
   return res.json() as Promise<{ token: string; user: { id: string; name: string; email: string; image?: string } }>;
 }
 
+export interface PasswordResetRequestResult {
+  /** False when the server has no email provider configured: no code was sent. */
+  configured: boolean;
+  message: string;
+}
+
+/**
+ * Ask the server to email a 6-digit password-reset code. The response is the
+ * same whether or not the account exists; `configured: false` means reset
+ * email is not set up yet and the UI must say so instead of "check your inbox".
+ */
+export async function requestPasswordReset(email: string): Promise<PasswordResetRequestResult> {
+  const res = await fetch(`${API_BASE}/api/auth/forgot-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Could not request a reset code. Please try again.');
+  return { configured: data.configured === true, message: data.message ?? '' };
+}
+
+export async function resetPassword(email: string, code: string, newPassword: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/auth/reset-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, code, newPassword }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || 'Could not reset your password. Please try again.');
+  }
+}
+
+/**
+ * Permanently delete the signed-in account and all its data. No retries:
+ * if the first attempt deleted the account but the response was lost, a
+ * retry would 401 and read as failure. Extra headers carry the analytics
+ * opt-out choice for the server's account_deleted event.
+ */
+export async function deleteAccount(extraHeaders: Record<string, string> = {}): Promise<void> {
+  const token = await getToken();
+  const res = await fetch(`${API_BASE}/api/account`, {
+    method: 'DELETE',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...extraHeaders,
+    },
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || 'Could not delete your account. Please try again.');
+  }
+}
+
 // ==================== Profile ====================
 
-// A brand-new account has no FitnessProfile row yet (getUserProfile()
-// resolves to undefined) — mirrors the web Settings page's onboarding
-// defaults so profile sub-screens (Measurements, Goal & pace, Split &
-// schedule, Coach mode, Units, Edit name) have something to render and
-// save on first visit instead of waiting forever for a profile that
-// will never arrive on its own.
-export const DEFAULT_PROFILE: UserProfile = {
-  name: '', age: 25, gender: 'male', heightCm: 175,
-  currentWeightLbs: 175, targetWeightLbs: 165, activityLevel: 'moderate',
-  goal: 'fat_loss', experienceLevel: 'intermediate', preferredSplit: 'ppl',
-  trackCycle: false, cycleLength: 28, lastPeriodDate: '',
-  createdAt: '', updatedAt: '',
-};
-
+// A brand-new or skipped-setup account has no FitnessProfile row yet.
+// That state is shown honestly (finish-setup prompt, no targets) — there
+// is deliberately no default profile to fall back to: rendering and
+// saving one fabricated a 25-year-old man, suppressed onboarding for
+// good, and presented targets computed from a fictional body as the
+// user's own (audit findings #1 and #10). See setup-state in
+// @fittrack/core for the shared no-profile rules.
 export async function getUserProfile(): Promise<UserProfile | undefined> {
   const res = await apiFetch('/api/fitness/profile');
   if (!res.ok) return undefined;
   const data = await res.json();
   return data ?? undefined;
+}
+
+export interface ProfileState {
+  presence: ProfilePresence;
+  profile: UserProfile | undefined;
+}
+
+// getUserProfile() with the distinction screens need: 'missing' (no row —
+// show the finish-setup prompt and the no-target state) versus 'unknown'
+// (fetch failed — show neither; an existing user offline must not be
+// told to set up again). Never throws.
+export async function getUserProfileState(): Promise<ProfileState> {
+  try {
+    const res = await apiFetch('/api/fitness/profile');
+    if (!res.ok) return { presence: 'unknown', profile: undefined };
+    const data = await res.json().catch(() => undefined);
+    if (data === null) return { presence: 'missing', profile: undefined };
+    if (data && typeof data === 'object') return { presence: 'exists', profile: data as UserProfile };
+    return { presence: 'unknown', profile: undefined };
+  } catch {
+    return { presence: 'unknown', profile: undefined };
+  }
 }
 
 // Whether a FitnessProfile row exists, for the onboarding gate. Unlike
@@ -154,6 +225,8 @@ export async function fetchProfilePresence(): Promise<'exists' | 'missing' | 'un
   }
 }
 
+// Creates or replaces the profile. Onboarding's plan step is the only
+// caller that may create one, from answers the user actually gave.
 export async function saveUserProfile(profile: Partial<UserProfile>): Promise<void> {
   const res = await apiFetch('/api/fitness/profile', {
     method: 'PUT',
@@ -163,6 +236,23 @@ export async function saveUserProfile(profile: Partial<UserProfile>): Promise<vo
     const data = await res.json().catch(() => ({}));
     throw new Error(data.error || `Could not save profile (${res.status})`);
   }
+}
+
+// The only save profile sub-screens (Units, Split, Coach mode, …) may
+// use: it updates a profile that already exists on the server and
+// refuses anything else, so a toggle before setup can never create a
+// fictional profile. Those screens show the finish-setup prompt instead.
+export async function saveExistingProfile(
+  profile: UserProfile | null | undefined,
+  next: UserProfile,
+): Promise<void> {
+  // Mirrors canUpdateExistingProfile in @fittrack/core (kept inline so
+  // this file needs no core value import): only a server profile, which
+  // has an id, may be updated.
+  if (!profile?.id) {
+    throw new Error('Finish setup before changing profile settings.');
+  }
+  await saveUserProfile({ ...next, id: profile.id });
 }
 
 // ==================== Workouts ====================
@@ -524,6 +614,53 @@ export async function saveDailyActivity(data: {
     body: JSON.stringify(data),
   });
   await throwIfNotOk(res, 'Could not save activity');
+}
+
+// ==================== Off-plan activities ====================
+
+// Exercise done outside the plan (a swim instead of a run), logged by hand
+// or imported from Apple Health. The server decides dedupe and whether it
+// stands in for planned cardio; `acknowledgement` is the line to show.
+export interface LoggedActivityResult {
+  activity: ActivityLog;
+  offPlan: boolean;
+  acknowledgement: string;
+  satisfiedSessionId: string | null;
+  duplicate: boolean;
+}
+
+export async function getActivityLogs(startDate: string, endDate: string): Promise<ActivityLog[]> {
+  const res = await apiFetch(`/api/fitness/activity-logs?startDate=${startDate}&endDate=${endDate}`);
+  if (!res.ok) return [];
+  return res.json();
+}
+
+export async function logActivity(input: Omit<ActivityLog, 'id' | 'createdAt'>): Promise<LoggedActivityResult> {
+  const res = await apiFetch('/api/fitness/activity-logs', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  await throwIfNotOk(res, 'Could not log activity');
+  return res.json();
+}
+
+// Apple Health import. Returns only the newly created logs, so the caller
+// can count/track those and ignore re-sync duplicates.
+export async function importActivityLogs(
+  inputs: Omit<ActivityLog, 'id' | 'createdAt'>[],
+): Promise<{ created: LoggedActivityResult[]; duplicates: number }> {
+  if (inputs.length === 0) return { created: [], duplicates: 0 };
+  const res = await apiFetch('/api/fitness/activity-logs', {
+    method: 'POST',
+    body: JSON.stringify({ activities: inputs }),
+  });
+  await throwIfNotOk(res, 'Could not import activities');
+  return res.json();
+}
+
+export async function deleteActivityLog(id: string): Promise<void> {
+  const res = await apiFetch(`/api/fitness/activity-logs?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+  await throwIfNotOk(res, 'Could not delete activity');
 }
 
 // ==================== Nutrition Adjustments ====================

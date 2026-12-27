@@ -5,10 +5,11 @@ import { ChevronLeft, TrendingDown, Target, TrendingUp, Minus, Plus, TriangleAle
 import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
 import { AppliedBanner } from '../components/ui';
+import { FinishSetupScreen, ProfileLoadErrorScreen } from '../components/FinishSetupPrompt';
 import * as api from '../services/api';
 import { track } from '../services/analytics';
-import type { UserProfile, Goal } from '@fittrack/core';
-import { calculateTDEE, calculateBMR, caloriesForPace, planAfterGoalEdit, readStoredPlan, toDateString } from '@fittrack/core';
+import type { ProfilePresence, UserProfile, Goal } from '@fittrack/core';
+import { calculateTDEE, calculateBMR, caloriesForPace, canUpdateExistingProfile, planAfterGoalEdit, readStoredPlan, toDateString } from '@fittrack/core';
 
 const GOAL_OPTIONS: { value: Goal; label: string; icon: any }[] = [
   { value: 'fat_loss', label: 'Lose fat', icon: TrendingDown },
@@ -24,18 +25,22 @@ export function GoalPaceScreen({ navigation }: { navigation: any }) {
   const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [presence, setPresence] = useState<ProfilePresence>('unknown');
   const [pace, setPace] = useState(0.8);
   const [applied, setApplied] = useState(false);
 
-  useEffect(() => {
-    api.getUserProfile().then((p) => {
-      setProfile(p ?? api.DEFAULT_PROFILE);
-      if (p) {
-        setPace(readStoredPlan(p)?.pace ?? 0.8);
+  const load = useCallback(() => {
+    setLoading(true);
+    api.getUserProfileState().then(({ presence: p, profile: prof }) => {
+      setPresence(p);
+      setProfile(prof ?? null);
+      if (prof) {
+        setPace(readStoredPlan(prof)?.pace ?? 0.8);
       }
       setLoading(false);
     });
   }, []);
+  useEffect(() => { load(); }, [load]);
 
   const paceApplicable = profile?.goal === 'fat_loss' || profile?.goal === 'muscle_gain';
 
@@ -57,7 +62,7 @@ export function GoalPaceScreen({ navigation }: { navigation: any }) {
     : null;
 
   const commit = useCallback(async (patch: Partial<UserProfile> & { newPace?: number }) => {
-    if (!profile) return;
+    if (!canUpdateExistingProfile(profile)) return;
     const { newPace, ...profilePatch } = patch;
     const nextPace = newPace ?? pace;
     const nutritionTargetOverride = planAfterGoalEdit(profile, profilePatch, newPace, pace, toDateString());
@@ -66,19 +71,33 @@ export function GoalPaceScreen({ navigation }: { navigation: any }) {
     setPace(nextPace);
     setApplied(false);
     try {
-      await api.saveUserProfile({ ...toSave, id: profile.id });
+      // Existing profiles only: an edit before setup must never create a
+      // fictional profile (audit finding #10).
+      await api.saveExistingProfile(profile, toSave);
       setApplied(true);
     } catch {
       setProfile(profile);
     }
   }, [profile, pace]);
 
-  if (loading || !profile) {
+  if (loading) {
     return (
       <View style={[styles.centered, { backgroundColor: colors.canvas }]}>
         <ActivityIndicator size="large" color={colors.signal} />
       </View>
     );
+  }
+  if (presence === 'missing') {
+    return (
+      <FinishSetupScreen
+        title="Goal & pace"
+        body="Your goal and pace come from your setup answers, and your targets are computed from them. Finish setup first, then adjust them here."
+        onBack={() => navigation.goBack()}
+      />
+    );
+  }
+  if (!profile) {
+    return <ProfileLoadErrorScreen title="Goal & pace" onBack={() => navigation.goBack()} onRetry={load} />;
   }
 
   const isCoached = profile.goal === 'ai_coach' || profile.goal === 'challenge';

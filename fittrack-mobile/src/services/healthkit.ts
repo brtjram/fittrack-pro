@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import { mapHealthKitActivity, type ActivityLog } from '@fittrack/core';
 import { saveValue, getValue, removeValue } from './auth-storage';
 
 // HealthKit types we care about
@@ -123,6 +124,10 @@ export function requestHealthKitPermissions(): Promise<boolean> {
           hk.Constants.Permissions.BodyFatPercentage,
           hk.Constants.Permissions.Height,
           hk.Constants.Permissions.SleepAnalysis,
+          // Workouts other apps recorded (e.g. a Garmin swim), so off-plan
+          // exercise counts toward the week. Read-only; we never write
+          // workouts back (that would double-count, see below).
+          hk.Constants.Permissions.Workout,
         ],
         // Food only: workouts and steps come from other apps (e.g. Garmin), so
         // writing them would double-count. Denying these isn't an error here;
@@ -385,6 +390,51 @@ function getSleepAnalysis(startDate: Date, endDate: Date): Promise<{ date: strin
   });
 }
 
+// Workouts other apps wrote to Apple Health (Garmin, Apple Watch, ...),
+// mapped onto our activity types so they count toward the week like a
+// hand-logged activity. Duration comes from start/end, not the sample's own
+// duration field, whose unit varies by library version. Distance and
+// calories are deliberately not imported: distance units vary too, and the
+// deficit already counts the day's active energy.
+export function fetchHealthKitWorkouts(days = 7): Promise<Omit<ActivityLog, 'id' | 'createdAt'>[]> {
+  return new Promise((resolve) => {
+    const hk = getHealthKit();
+    if (!hk || typeof hk.getSamples !== 'function') { resolve([]); return; }
+
+    const endDate = new Date();
+    const startDate = new Date();
+    startDate.setDate(startDate.getDate() - days);
+    startDate.setHours(0, 0, 0, 0);
+
+    hk.getSamples(
+      { startDate: startDate.toISOString(), endDate: endDate.toISOString(), type: 'Workout', ascending: true },
+      (err: string | null, results: Array<{ activityName?: string; startDate: string; endDate: string; id?: string }>) => {
+        // A denied Workout permission looks exactly like "no workouts" —
+        // resolve empty rather than failing the whole sync over it.
+        if (err || !results) { resolve([]); return; }
+        const activities: Omit<ActivityLog, 'id' | 'createdAt'>[] = [];
+        for (const r of results) {
+          const start = new Date(r.startDate);
+          const end = new Date(r.endDate);
+          const date = toDateString(start);
+          const durationMin = Math.round((end.getTime() - start.getTime()) / 60000);
+          if (date === null || !(durationMin >= 1) || durationMin > 24 * 60) continue;
+          activities.push({
+            date,
+            type: mapHealthKitActivity(r.activityName),
+            durationMin,
+            source: 'healthkit',
+            startedAt: start.toISOString(),
+            // Stable across syncs, so the server imports each workout once.
+            externalId: r.id ?? `hk:${start.toISOString()}:${r.activityName ?? 'workout'}`,
+          });
+        }
+        resolve(activities);
+      },
+    );
+  });
+}
+
 // ==================== Sync ====================
 
 // `onActivityError` is called if steps or active calories couldn't be read. They
@@ -469,7 +519,12 @@ export async function syncHealthKitToServer(
   syncWeight: (data: { date: string; weightLbs: number; bodyFatPercent?: number }) => Promise<void>,
   days = 7,
   onProgress?: (done: number, total: number) => void,
-  { strict = false }: { strict?: boolean } = {},
+  { strict = false, syncWorkouts }: {
+    strict?: boolean;
+    // Imports Apple Health workouts as activity logs. Best-effort: a failure
+    // here counts as a sync error but never blocks steps/sleep/weight.
+    syncWorkouts?: (activities: Omit<ActivityLog, 'id' | 'createdAt'>[]) => Promise<void>;
+  } = {},
 ): Promise<{ synced: number; errors: number; hasData: boolean }> {
   let unreadable = false;
   const data = await fetchHealthKitData(days, () => { unreadable = true; });
@@ -513,6 +568,16 @@ export async function syncHealthKitToServer(
       }
     } catch (e) {
       console.warn('HealthKit sync error for', day.date, e);
+      errors++;
+    }
+  }
+
+  if (syncWorkouts) {
+    try {
+      const workouts = await fetchHealthKitWorkouts(days);
+      if (workouts.length > 0) await syncWorkouts(workouts);
+    } catch (e) {
+      console.warn('HealthKit workout import error', e);
       errors++;
     }
   }

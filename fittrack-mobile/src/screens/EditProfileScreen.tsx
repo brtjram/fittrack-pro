@@ -6,8 +6,10 @@ import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
 import { AvatarEditor } from '../components/AvatarEditor';
 import { AppliedBanner } from '../components/ui';
+import { FinishSetupPrompt } from '../components/FinishSetupPrompt';
 import * as api from '../services/api';
-import type { UserProfile } from '@fittrack/core';
+import type { ProfilePresence, UserProfile } from '@fittrack/core';
+import { canUpdateExistingProfile } from '@fittrack/core';
 
 // Trimmed down to just the photo and name — everything else the old single-form
 // profile screen used to own now lives in its own drill-in (Measurements,
@@ -18,31 +20,37 @@ export function EditProfileScreen({ navigation }: { navigation: any }) {
   const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [presence, setPresence] = useState<ProfilePresence>('unknown');
   const [name, setName] = useState('');
   const [applied, setApplied] = useState(false);
 
-  useEffect(() => {
-    api.getUserProfile().then((p) => {
-      setProfile(p ?? api.DEFAULT_PROFILE);
-      if (p) setName(p.name);
+  const load = useCallback(() => {
+    setLoading(true);
+    api.getUserProfileState().then(({ presence: p, profile: prof }) => {
+      setPresence(p);
+      setProfile(prof ?? null);
+      if (prof) setName(prof.name);
       setLoading(false);
     });
   }, []);
+  useEffect(() => { load(); }, [load]);
 
   const commit = useCallback(async () => {
-    if (!profile || !name.trim() || name === profile.name) return;
+    if (!canUpdateExistingProfile(profile) || !name.trim() || name === profile.name) return;
     const next = { ...profile, name: name.trim() };
     setProfile(next);
     setApplied(false);
     try {
-      await api.saveUserProfile({ ...next, id: profile.id });
+      // Existing profiles only: saving a name before setup must never
+      // create a fictional profile (audit finding #10).
+      await api.saveExistingProfile(profile, next);
       setApplied(true);
     } catch {
       setProfile(profile);
     }
   }, [profile, name]);
 
-  if (loading || !profile) {
+  if (loading) {
     return (
       <View style={[styles.centered, { backgroundColor: colors.canvas }]}>
         <ActivityIndicator size="large" color={colors.signal} />
@@ -60,19 +68,35 @@ export function EditProfileScreen({ navigation }: { navigation: any }) {
       </View>
 
       <View style={{ padding: 16, gap: 14 }}>
+        {/* The photo is its own record and stays editable before setup;
+            the name lives on the profile, so it waits for setup instead
+            of creating a fictional one to hold it. */}
         <AvatarEditor colors={colors} />
-        <View style={[styles.card, { backgroundColor: colors.surface }]}>
-          <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 10.5, letterSpacing: 0.5, color: colors.mutedForeground, textTransform: 'uppercase', marginBottom: 8 }}>Name</Text>
-          <TextInput
-            style={[styles.input, { backgroundColor: colors.surfaceInset, color: colors.ink }]}
-            value={name}
-            onChangeText={setName}
-            onBlur={commit}
-            onSubmitEditing={commit}
-            placeholder="Your name"
-            placeholderTextColor={colors.mutedForeground}
+        {presence === 'missing' ? (
+          <FinishSetupPrompt
+            source="profile"
+            body="Your name is saved with your profile. Finish setup first, then edit it here — your photo above can be changed any time."
           />
-        </View>
+        ) : !profile ? (
+          <TouchableOpacity onPress={load} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel="Try loading your profile again">
+            <Text style={{ fontFamily: Fonts.sans, fontSize: 13, lineHeight: 19, color: colors.mutedStrong }}>
+              Couldn’t load your profile. Check your connection and tap here to try again.
+            </Text>
+          </TouchableOpacity>
+        ) : (
+          <View style={[styles.card, { backgroundColor: colors.surface }]}>
+            <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 10.5, letterSpacing: 0.5, color: colors.mutedForeground, textTransform: 'uppercase', marginBottom: 8 }}>Name</Text>
+            <TextInput
+              style={[styles.input, { backgroundColor: colors.surfaceInset, color: colors.ink }]}
+              value={name}
+              onChangeText={setName}
+              onBlur={commit}
+              onSubmitEditing={commit}
+              placeholder="Your name"
+              placeholderTextColor={colors.mutedForeground}
+            />
+          </View>
+        )}
         <View style={styles.appliedRow}><AppliedBanner visible={applied} colors={colors} /></View>
       </View>
     </View>

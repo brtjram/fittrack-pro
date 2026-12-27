@@ -13,6 +13,7 @@ import * as api from './api';
 import { track } from './analytics';
 import { getToken, getUser, getValue, saveValue } from './auth-storage';
 import { getHealthKitStatus, syncHealthKitToServer } from './healthkit';
+import { importHealthKitActivities } from './activity-sync';
 import {
   OBSERVED_TYPES, backgroundResult, createBurstFilter, createSyncGate, decideAutoSync, formatSyncRecord, parseSyncRecord,
   type AutoSyncOutcome, type AutoSyncTrigger,
@@ -61,7 +62,8 @@ async function attemptSync(trigger: AutoSyncTrigger): Promise<AutoSyncOutcome> {
   try {
     // No permission request: that could show a prompt nobody asked for.
     const result = await syncHealthKitToServer(
-      api.saveDailyActivity, (entry) => saveNewWeighIn(userId, entry), days, undefined, { strict: true },
+      api.saveDailyActivity, (entry) => saveNewWeighIn(userId, entry), days, undefined,
+      { strict: true, syncWorkouts: importHealthKitActivities },
     );
     track('healthkit_sync', { result: result.errors > 0 ? 'failure' : 'success', sample_count: result.synced });
     tracked = true;

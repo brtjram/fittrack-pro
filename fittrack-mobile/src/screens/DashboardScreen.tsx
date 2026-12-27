@@ -17,10 +17,17 @@ import { CalorieDeficitCard } from '../components/CalorieDeficitCard';
 import * as api from '../services/api';
 import { track } from '../services/analytics';
 import { getLastHealthSyncDate } from '../services/healthkit';
-import { calculateMacroTargets } from '@fittrack/core/src/algorithms/macro-calculator';
+import { FinishSetupPrompt } from '../components/FinishSetupPrompt';
+import { useFinishSetup } from '../hooks/useFinishSetup';
 import { analyzeActivity, shouldSuggestRestDay } from '@fittrack/core/src/algorithms/activity-analyzer';
-import { calculateAdaptiveAdjustment, roundTo, shiftDate, weeklyRate } from '@fittrack/core';
-import type { WorkoutSession, WeightEntry, DailyActivity, FoodLogEntry, UserProfile } from '@fittrack/core';
+import {
+  calculateAdaptiveAdjustment, macroTargetsOrNull, roundTo, shiftDate,
+  shouldShowSetupPrompt, weeklyRate,
+} from '@fittrack/core';
+import type {
+  WorkoutSession, WeightEntry, DailyActivity, FoodLogEntry, MacroTargets,
+  ProfilePresence, UserProfile,
+} from '@fittrack/core';
 
 // Mirrors the day-count baked into each split's label elsewhere (Settings'
 // SPLIT_LABEL, workout-generator's getWorkoutSplitDescription) — used only
@@ -49,12 +56,16 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { refresh: refreshAvatar } = useAvatar();
+  const finishSetup = useFinishSetup();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [workouts, setWorkouts] = useState<WorkoutSession[]>([]);
-  const [todayCalories, setTodayCalories] = useState({ eaten: 0, target: 0 });
-  const [todayProtein, setTodayProtein] = useState({ eaten: 0, target: 0 });
+  // No profile yet (skipped setup) means no targets at all — null, never
+  // 0/0 rings with an "on track" verdict computed from nothing.
+  const [profilePresence, setProfilePresence] = useState<ProfilePresence>('unknown');
+  const [targets, setTargets] = useState<MacroTargets | null>(null);
+  const [todayEaten, setTodayEaten] = useState({ calories: 0, protein: 0 });
   const [weights, setWeights] = useState<WeightEntry[]>([]);
   const [todaySteps, setTodaySteps] = useState(0);
   const [insights, setInsights] = useState<string[]>([]);
@@ -66,32 +77,38 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
   const loadDashboard = useCallback(async () => {
     try {
       const today = toDateString();
-      const [profile, w, weightEntries, activities, foodLogs, healthSyncedOn] = await Promise.all([
-        api.getUserProfile(),
+      const [profileState, w, weightEntries, activities, foodLogs, healthSyncedOn] = await Promise.all([
+        api.getUserProfileState(),
         api.getRecentWorkouts(20),
         api.getWeightEntries(30),
         api.getDailyActivities(14),
         api.getFoodLogByDateRange(shiftDate(today, -7), today),
         getLastHealthSyncDate(),
       ]);
+      const profile = profileState.profile;
 
       setWorkouts(w);
       setWeights(weightEntries);
       setDeficitData({ profile, foodLogs, activities, healthSyncedOn });
+      setProfilePresence(profileState.presence);
 
       const todayActivity = activities.find((a: DailyActivity) => a.date === toDateString());
       setTodaySteps(todayActivity?.steps ?? 0);
 
-      if (profile) {
-        const macros = calculateMacroTargets(profile);
-        const todayLog = foodLogs.filter((f) => f.date === today);
-        const eaten = todayLog.reduce(
+      // What was eaten shows with or without a profile; targets only
+      // exist with one (the same macroTargetsOrNull Food uses, so the
+      // two tabs can never disagree or invent numbers).
+      const macros = macroTargetsOrNull(profile);
+      const eaten = foodLogs
+        .filter((f) => f.date === today)
+        .reduce(
           (acc, e) => ({ calories: acc.calories + e.calories, protein: acc.protein + e.protein }),
           { calories: 0, protein: 0 },
         );
+      setTargets(macros);
+      setTodayEaten(eaten);
 
-        setTodayCalories({ eaten: eaten.calories, target: macros.calories });
-        setTodayProtein({ eaten: eaten.protein, target: macros.protein });
+      if (profile && macros) {
 
         const insightsList: string[] = [];
         const activityInsight = analyzeActivity(activities);
@@ -164,6 +181,11 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
         setRestDaySuggested(restSuggestion.suggest);
 
         setInsights(insightsList);
+      } else {
+        // No profile (or it could not be loaded): no verdicts about
+        // being on track, and nothing stale from a previous load.
+        setInsights([]);
+        setRestDaySuggested(false);
       }
     } finally {
       setLoading(false);
@@ -203,6 +225,12 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
   }, [loadDashboard, refreshAvatar]);
 
   const handleGenerateWorkout = useCallback(async () => {
+    // No profile yet: generation has nothing to build from, so the
+    // button leads into setup instead of dead-ending on an alert.
+    if (shouldShowSetupPrompt(profilePresence)) {
+      finishSetup('today');
+      return;
+    }
     setGenerating(true);
     try {
       const session = await api.generateWorkout();
@@ -210,23 +238,31 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
         setWorkouts((prev) => [session, ...prev]);
         navigation.navigate('Train', { screen: 'WorkoutSession', params: { sessionId: session.sessionId } });
       } else {
-        Alert.alert('Setup Required', 'Complete your profile before generating a workout.');
+        Alert.alert(
+          'Finish setup first',
+          'Your workout is built from your setup answers — finish setup and we’ll generate it.',
+          [
+            { text: 'Not now', style: 'cancel' },
+            { text: 'Finish setup', onPress: () => finishSetup('today') },
+          ],
+        );
       }
     } catch {
       Alert.alert('Error', 'Could not generate workout. Please try again.');
     } finally {
       setGenerating(false);
     }
-  }, [navigation]);
+  }, [navigation, profilePresence, finishSetup]);
 
   // Any session dated today — completed or not — counts as "assigned".
   // Generating is only ever offered when today has no session at all; once
   // one exists (from either tab, or from a previous generate), the hero
   // just reflects it instead of risking a duplicate for the same date.
   const todayWorkout = workouts.find((w) => w.date === toDateString());
-  const caloriesLeft = Math.max(0, Math.round(todayCalories.target - todayCalories.eaten));
-  const caloriePercent = todayCalories.target > 0 ? Math.min(todayCalories.eaten / todayCalories.target, 1) : 0;
-  const proteinPercent = todayProtein.target > 0 ? Math.min(todayProtein.eaten / todayProtein.target, 1) : 0;
+  const needsSetup = shouldShowSetupPrompt(profilePresence);
+  const caloriesLeft = targets ? Math.max(0, Math.round(targets.calories - todayEaten.calories)) : null;
+  const caloriePercent = targets && targets.calories > 0 ? Math.min(todayEaten.calories / targets.calories, 1) : 0;
+  const proteinPercent = targets && targets.protein > 0 ? Math.min(todayEaten.protein / targets.protein, 1) : 0;
   const stepsPercent = Math.min(todaySteps / 10000, 1);
 
   const sortedWeights = [...weights].sort((a, b) => a.date.localeCompare(b.date));
@@ -292,6 +328,11 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
         </TouchableOpacity>
       </View>
 
+      {/* Skipped setup: the way back in, on Today until a profile exists. */}
+      {needsSetup && (
+        <FinishSetupPrompt source="today" style={{ marginHorizontal: 16, marginTop: 20 }} />
+      )}
+
       {/* Hero: workout resume / start */}
       <View style={[styles.heroCard, { backgroundColor: colors.surface }]}>
         <View style={[styles.heroImage, { backgroundColor: colors.surfaceInset }]}>
@@ -308,12 +349,26 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
               {generating ? 'Building plan…' : todayWorkout ? todayWorkout.name : 'Ready to train'}
             </Text>
             <Text style={{ fontFamily: Fonts.sans, fontSize: 13, color: colors.mutedForeground, marginTop: 4 }}>
-              {todayWorkout ? `${totalExercises} exercises` : 'Adapts to your history & goals'}
+              {todayWorkout
+                ? todayWorkout.splitDay === 'cardio'
+                  // Cardio swapped for off-plan exercise (a swim instead of
+                  // a run) is done — say so, rather than "0 exercises".
+                  ? (() => {
+                      try {
+                        const log = todayWorkout.cardioLog ? JSON.parse(todayWorkout.cardioLog) : null;
+                        if (log?.type === 'swap' && log.note) return `Done — ${String(log.note).toLowerCase()}. That counts as today's cardio.`;
+                      } catch { /* fall through */ }
+                      return todayWorkout.duration ? `${todayWorkout.duration} min cardio` : 'Cardio';
+                    })()
+                  : `${totalExercises} exercises`
+                : needsSetup
+                  ? 'Your first week is built from your setup answers'
+                  : 'Adapts to your history & goals'}
             </Text>
           </View>
         </View>
         <View style={{ padding: 20 }}>
-          {todayWorkout && (
+          {todayWorkout && totalExercises > 0 && (
             <View style={styles.progressRow}>
               {Array.from({ length: totalExercises }).map((_, i) => (
                 <View
@@ -343,7 +398,9 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
                 <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 15.5, color: colors.signalForeground }}>
                   {todayWorkout
                     ? (todayWorkout.completed ? "View today's workout" : 'Pick up where you left off')
-                    : 'Generate today’s workout'}
+                    : needsSetup
+                      ? 'Finish setup to get your plan'
+                      : 'Generate today’s workout'}
                 </Text>
                 <ArrowRight size={18} color={colors.signalForeground} strokeWidth={2.5} />
               </>
@@ -352,31 +409,45 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
         </View>
       </View>
 
-      {/* Today's targets */}
+      {/* Today's targets — or, with no profile yet, just what was logged.
+          No 0/0 rings and no invented targets (audit finding #1). */}
       <View style={styles.sectionHeaderRow}>
-        <SectionLabel colors={colors}>Today's targets</SectionLabel>
+        <SectionLabel colors={colors}>{targets ? "Today's targets" : 'Today so far'}</SectionLabel>
         <TouchableOpacity onPress={() => navigation.navigate('Food')}>
           <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 11.5, color: colors.signal }}>Log food</Text>
         </TouchableOpacity>
       </View>
       <View style={styles.ringRow}>
-        <RingStat colors={colors} percent={caloriePercent} color={colors.progress} value={String(caloriesLeft)} label="kcal left" />
-        <RingStat
-          colors={colors} percent={proteinPercent} color={colors.progress}
-          value={`${Math.round(todayProtein.eaten)}`} suffix={`/${Math.round(todayProtein.target)}`} label="protein"
-        />
+        {targets && caloriesLeft !== null ? (
+          <>
+            <RingStat colors={colors} percent={caloriePercent} color={colors.progress} value={String(caloriesLeft)} label="kcal left" />
+            <RingStat
+              colors={colors} percent={proteinPercent} color={colors.progress}
+              value={`${Math.round(todayEaten.protein)}`} suffix={`/${Math.round(targets.protein)}`} label="protein"
+            />
+          </>
+        ) : (
+          <>
+            <RingStat colors={colors} percent={0} color={colors.progress} value={String(Math.round(todayEaten.calories))} label="kcal logged" />
+            <RingStat colors={colors} percent={0} color={colors.progress} value={`${Math.round(todayEaten.protein)}g`} label="protein logged" />
+          </>
+        )}
         <RingStat colors={colors} percent={stepsPercent} color={colors.info} value={formatSteps(todaySteps)} label="steps" />
       </View>
 
       {/* Deficit preview; the full version with ranges and per-day detail is on
-          Progress, next to the weight trend it should explain. */}
-      <TouchableOpacity
-        style={{ marginHorizontal: 16, marginTop: 24 }}
-        activeOpacity={0.8}
-        onPress={() => navigation.navigate('Progress', { screen: 'ProgressOverview', params: { tab: 'body' } })}
-      >
-        <CalorieDeficitCard compact colors={colors} {...deficitData} />
-      </TouchableOpacity>
+          Progress, next to the weight trend it should explain. Needs a
+          profile (resting burn), so it waits for setup instead of showing
+          a second, CTA-less "complete your profile" card. */}
+      {deficitData.profile && (
+        <TouchableOpacity
+          style={{ marginHorizontal: 16, marginTop: 24 }}
+          activeOpacity={0.8}
+          onPress={() => navigation.navigate('Progress', { screen: 'ProgressOverview', params: { tab: 'body' } })}
+        >
+          <CalorieDeficitCard compact colors={colors} {...deficitData} />
+        </TouchableOpacity>
+      )}
 
       {/* Progress preview — Progress is a tab now, so this card is a shortcut
           into it rather than the only way in, but it stays: user testing
@@ -434,7 +505,13 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
       <TouchableOpacity
         style={[styles.coachCard, { backgroundColor: colors.surface }]}
         activeOpacity={0.8}
-        onPress={() => { track('coach_entry_tapped', { source: 'today_card' }); navigation.getParent()?.navigate('Coach'); }}
+        onPress={() => {
+          // Before setup there is no plan to be "on track" with; the card
+          // leads into setup instead of claiming otherwise.
+          if (needsSetup) { finishSetup('today'); return; }
+          track('coach_entry_tapped', { source: 'today_card' });
+          navigation.getParent()?.navigate('Coach');
+        }}
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -446,7 +523,11 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
           <ChevronRight size={16} color={colors.mutedForeground} />
         </View>
         <Text style={{ fontFamily: Fonts.serif, fontSize: 19, lineHeight: 26, color: colors.ink }}>
-          {insights[0] ?? 'You’re on track — keep the streak going!'}
+          {insights[0] ?? (needsSetup
+            ? 'Finish setup and I’ll build your targets and first week.'
+            : targets
+              ? 'You’re on track — keep the streak going!'
+              : 'Log a meal or a workout and I’ll start spotting patterns.')}
         </Text>
         {insights[1] && (
           <Text style={{ fontFamily: Fonts.sans, fontSize: 12.5, lineHeight: 18, color: colors.mutedStrong, marginTop: 10 }}>
@@ -454,7 +535,7 @@ export function DashboardScreen({ navigation }: { navigation: any }) {
           </Text>
         )}
         <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 11.5, color: colors.signal, marginTop: 12 }}>
-          Ask your coach anything →
+          {needsSetup ? 'Finish setup →' : 'Ask your coach anything →'}
         </Text>
       </TouchableOpacity>
     </ScrollView>

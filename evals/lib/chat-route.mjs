@@ -100,6 +100,11 @@ const prismaModule = {
 // route doesn't import them.
 const optional = (file, imports) => loadApp(file, imports).catch(() => ({}));
 export const thread = await optional('src/lib/algorithms/coach-thread.ts');
+// Real coach-context (equipment/days/goal wording) on the real schedule rules.
+const schedulePlan = await optional('src/lib/algorithms/schedule-plan.ts');
+const coachContext = await optional('src/lib/algorithms/coach-context.ts', {
+  './schedule-plan': schedulePlan,
+});
 export const narration = await optional('src/lib/algorithms/coach-narration.ts');
 const threadService = await optional('src/lib/services/coach-thread-service.ts', {
   '@/lib/prisma': prismaModule,
@@ -113,6 +118,9 @@ export const auth = { userId: 'eval-user' };
 const analyticsEvents = await optional('packages/core/src/algorithms/analytics-events.ts');
 // Nothing is sent anywhere unless an eval replaces `capture`.
 export const analytics = { capture: async () => {} };
+// Recent off-plan exercise context; evals set `context` to the formatted
+// block (see formatOffPlanForCoach) or leave it null for none.
+export const offPlan = { context: null };
 
 export const aiUsage = await optional('src/lib/algorithms/ai-usage.ts');
 export const aiUsageService = await optional('src/lib/services/ai-usage-service.ts', {
@@ -130,6 +138,7 @@ export const route = await loadApp('src/app/api/chat/route.ts', {
   '@/lib/algorithms/coach-narration': narration,
   '@/lib/services/coach-thread-service': threadService,
   '@/lib/services/analytics-server': { captureServerEvent: (...args) => analytics.capture(...args) },
+  '@/lib/services/activity-log-service': { getOffPlanCoachContext: async () => offPlan.context },
   '@/lib/algorithms/ai-usage': aiUsage,
   '@/lib/services/ai-usage-service': aiUsageService,
   '@fittrack/core': analyticsEvents,
@@ -152,6 +161,7 @@ export const route = await loadApp('src/app/api/chat/route.ts', {
     rememberInsightAction: unexpected('rememberInsightAction'),
   },
   '@/lib/algorithms/challenge-phases': { getChallengePhase: () => { throw new Error('No challenge in evals'); } },
+  '@/lib/algorithms/coach-context': coachContext,
 });
 
 // Returns what Anthropic was sent and what the client would read. `readError`

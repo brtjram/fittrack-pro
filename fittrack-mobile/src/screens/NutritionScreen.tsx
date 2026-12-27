@@ -7,10 +7,11 @@ import { useTheme } from '../theme/useTheme';
 import { Ring, SwipeToDelete, CoachBubble } from '../components/ui';
 import * as api from '../services/api';
 import * as foodLog from '../services/food-log';
-import { calculateMacroTargets } from '@fittrack/core/src/algorithms/macro-calculator';
+import { FinishSetupPrompt } from '../components/FinishSetupPrompt';
+import { macroTargetsOrNull, shouldShowSetupPrompt } from '@fittrack/core';
 import { moveTargets } from '@fittrack/core/src/algorithms/move-meal';
 import { track } from '../services/analytics';
-import type { FoodLogEntry, MacroTargets } from '@fittrack/core';
+import type { FoodLogEntry, MacroTargets, ProfilePresence } from '@fittrack/core';
 
 type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 const meals: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
@@ -31,18 +32,23 @@ export function NutritionScreen({ navigation }: { navigation: any }) {
   const insets = useSafeAreaInsets();
   const [date, setDate] = useState(toDateString());
   const [entries, setEntries] = useState<FoodLogEntry[]>([]);
-  const [targets, setTargets] = useState<MacroTargets>({ calories: 2000, protein: 180, carbs: 200, fat: 65 });
+  // No profile yet (skipped setup) means no targets — null, never the
+  // invented 2000/180 this screen used to show while Today showed 0/0.
+  const [targets, setTargets] = useState<MacroTargets | null>(null);
+  const [profilePresence, setProfilePresence] = useState<ProfilePresence>('unknown');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editServings, setEditServings] = useState(1);
 
   const loadData = useCallback(async () => {
-    const [log, profile] = await Promise.all([
+    const [log, profileState] = await Promise.all([
       api.getFoodLogByDate(date),
-      api.getUserProfile(),
+      api.getUserProfileState(),
     ]);
     setEntries(log);
+    setProfilePresence(profileState.presence);
     // Adaptive changes only count once applied on the plan card (Settings).
-    if (profile) setTargets(calculateMacroTargets(profile));
+    // Same macroTargetsOrNull Today uses, so the tabs always agree.
+    setTargets(macroTargetsOrNull(profileState.profile));
   }, [date]);
 
   // On focus, not just mount: foods are added on separate pages (FoodSearch,
@@ -118,7 +124,8 @@ export function NutritionScreen({ navigation }: { navigation: any }) {
     ]);
   };
 
-  const remaining = Math.round(targets.calories - totals.calories);
+  const remaining = targets ? Math.round(targets.calories - totals.calories) : null;
+  const needsSetup = shouldShowSetupPrompt(profilePresence);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -146,17 +153,32 @@ export function NutritionScreen({ navigation }: { navigation: any }) {
         contentContainerStyle={{ paddingBottom: 80 }}
       >
         <View style={styles.content}>
-          {/* Macro Summary */}
+          {needsSetup && (
+            <FinishSetupPrompt
+              source="food"
+              body="Your daily targets come from your setup answers. Finish setup and we’ll set them — until then this page just shows what you logged, with no made-up numbers."
+            />
+          )}
+
+          {/* Macro Summary. Without a profile there are no targets to be
+              "remaining" against: show what was logged, plainly. */}
           <View style={[styles.macroCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <Text style={[styles.remainingNum, { color: remaining < 0 ? colors.destructive : colors.foreground }]}>
-              {remaining}
+            <Text style={[styles.remainingNum, { color: remaining !== null && remaining < 0 ? colors.destructive : colors.foreground }]}>
+              {remaining ?? Math.round(totals.calories)}
             </Text>
-            <Text style={{ fontSize: 13, color: colors.mutedForeground }}>calories remaining</Text>
+            <Text style={{ fontSize: 13, color: colors.mutedForeground }}>
+              {remaining !== null ? 'calories remaining' : 'calories logged'}
+            </Text>
+            {!targets && !needsSetup && (
+              <Text style={{ fontSize: 12, color: colors.mutedForeground, marginTop: 4 }}>
+                Targets unavailable right now
+              </Text>
+            )}
 
             <View style={styles.macroRow}>
-              <MacroBar label="Protein" current={totals.protein} target={targets.protein} color={colors.chart1} colors={colors} />
-              <MacroBar label="Carbs" current={totals.carbs} target={targets.carbs} color={colors.chart3} colors={colors} />
-              <MacroBar label="Fat" current={totals.fat} target={targets.fat} color={colors.chart4} colors={colors} />
+              <MacroBar label="Protein" current={totals.protein} target={targets?.protein ?? null} color={colors.chart1} colors={colors} />
+              <MacroBar label="Carbs" current={totals.carbs} target={targets?.carbs ?? null} color={colors.chart3} colors={colors} />
+              <MacroBar label="Fat" current={totals.fat} target={targets?.fat ?? null} color={colors.chart4} colors={colors} />
             </View>
           </View>
 
@@ -265,9 +287,9 @@ export function NutritionScreen({ navigation }: { navigation: any }) {
 }
 
 function MacroBar({ label, current, target, color, colors }: {
-  label: string; current: number; target: number; color: string; colors: any;
+  label: string; current: number; target: number | null; color: string; colors: any;
 }) {
-  const pct = target > 0 ? Math.min(current / target, 1) : 0;
+  const pct = target !== null && target > 0 ? Math.min(current / target, 1) : 0;
   return (
     <View style={{ flex: 1, alignItems: 'center' }}>
       <View style={{ width: 88, height: 88, alignItems: 'center', justifyContent: 'center' }}>
@@ -276,7 +298,9 @@ function MacroBar({ label, current, target, color, colors }: {
           <Text style={{ fontSize: 18, fontWeight: '700', color: colors.foreground }}>{Math.round(current)}g</Text>
         </View>
       </View>
-      <Text style={{ fontSize: 12, color: colors.mutedForeground, marginTop: 8 }}>/ {Math.round(target)}g</Text>
+      <Text style={{ fontSize: 12, color: colors.mutedForeground, marginTop: 8 }}>
+        {target !== null ? `/ ${Math.round(target)}g` : 'logged'}
+      </Text>
       <Text style={{ fontSize: 12, color: colors.mutedForeground, marginTop: 2 }}>{label}</Text>
     </View>
   );

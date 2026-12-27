@@ -48,10 +48,11 @@ export interface OnboardingDraft {
   planGenerated: boolean;
 }
 
-// Defaults are what a skipped step falls back to. They mirror DEFAULT_PROFILE
-// in the app where they overlap, except goal (general/maintain is the neutral
-// choice, not fat loss) and experience (a new user is a beginner until they
-// say otherwise).
+// Defaults are what a skipped step falls back to, inside the flow only —
+// they are saved only when the user reaches the plan step, never as a
+// stand-in profile for a skipped setup (see setup-state.ts). Goal is
+// general/maintain (the neutral choice, not fat loss) and experience is
+// beginner (a new user is one until they say otherwise).
 export const DEFAULT_ONBOARDING_DRAFT: OnboardingDraft = {
   goal: 'general',
   goalDetail: '',

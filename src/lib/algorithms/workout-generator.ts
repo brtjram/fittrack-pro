@@ -1,6 +1,8 @@
-import type { UserProfile, WorkoutSession, WorkoutExercise, WorkoutSet } from '@/types';
+import type {
+  Equipment, EquipmentAccess, UserProfile, WorkoutSession, WorkoutExercise, WorkoutSet, WorkoutTemplate,
+} from '@/types';
 import { getWorkoutPlan, getNextWorkoutTemplate } from '@/lib/data/workout-templates';
-import { getExerciseById } from '@/lib/data/exercises';
+import { exercises as exerciseCatalog, getExerciseById } from '@/lib/data/exercises';
 import { shouldDeload, applyDeload, calculateProgression } from './progressive-overload';
 import { generateId, getWeekNumber, parseDateOnly, toDateString } from '@/lib/utils';
 
@@ -9,6 +11,149 @@ export interface CoachingNotes {
   exerciseOverrides?: Record<string, { intensityModifier?: number; notes?: string }>;
   generalNotes?: string;
   lastUpdated?: string;
+}
+
+// ------------------------------------------------------------- equipment
+//
+// Onboarding asks what the user can train with; the templates are written
+// for a full gym. Anything the user's equipment can't do is swapped for the
+// closest movement they can do, in preference order. 'minimal' ("bands and
+// whatever is around") gets the bodyweight plan — there are no band
+// movements in the catalog to prescribe honestly. Unknown/missing equipment
+// (profiles from before the question existed) keeps the full-gym plan.
+
+const ALLOWED_EQUIPMENT: Record<string, Equipment[]> = {
+  dumbbells: ['dumbbell', 'bodyweight'],
+  bodyweight: ['bodyweight'],
+  minimal: ['bodyweight'],
+};
+
+export function allowedEquipmentFor(access: EquipmentAccess | null | undefined): Equipment[] | null {
+  return (access && ALLOWED_EQUIPMENT[access]) || null; // null = everything (full gym)
+}
+
+/** Substitute chains: template exercise -> replacements, best first. */
+const SUBSTITUTES: Record<string, { dumbbells: string[]; bodyweight: string[] }> = {
+  'bench-press': { dumbbells: ['db-bench-press'], bodyweight: ['push-up', 'wide-push-up', 'decline-push-up'] },
+  'incline-bench': { dumbbells: ['incline-db-press'], bodyweight: ['decline-push-up', 'push-up'] },
+  'db-bench-press': { dumbbells: ['db-bench-press'], bodyweight: ['push-up', 'wide-push-up', 'incline-push-up'] },
+  'incline-db-press': { dumbbells: ['incline-db-press'], bodyweight: ['incline-push-up', 'decline-push-up', 'push-up'] },
+  'db-fly': { dumbbells: ['db-fly'], bodyweight: ['wide-push-up', 'archer-push-up', 'incline-push-up'] },
+  'cable-crossover': { dumbbells: ['db-fly', 'push-up'], bodyweight: ['archer-push-up', 'wide-push-up', 'incline-push-up', 'decline-push-up'] },
+  'machine-chest-press': { dumbbells: ['db-fly', 'db-bench-press'], bodyweight: ['push-up', 'diamond-push-up', 'wide-push-up'] },
+  'pec-deck': { dumbbells: ['db-fly'], bodyweight: ['wide-push-up', 'archer-push-up'] },
+  'ohp': { dumbbells: ['db-shoulder-press'], bodyweight: ['pike-push-up', 'wall-slide'] },
+  'db-shoulder-press': { dumbbells: ['db-shoulder-press'], bodyweight: ['pike-push-up', 'wall-slide'] },
+  'arnold-press': { dumbbells: ['arnold-press'], bodyweight: ['pike-push-up', 'wall-slide', 'shoulder-tap'] },
+  'machine-shoulder-press': { dumbbells: ['db-shoulder-press'], bodyweight: ['pike-push-up', 'wall-slide'] },
+  'lateral-raise': { dumbbells: ['lateral-raise'], bodyweight: ['prone-y-raise', 'shoulder-tap', 'wall-slide'] },
+  'cable-lateral-raise': { dumbbells: ['lateral-raise'], bodyweight: ['prone-y-raise', 'shoulder-tap'] },
+  'front-raise': { dumbbells: ['front-raise'], bodyweight: ['prone-y-raise', 'wall-slide'] },
+  'reverse-fly': { dumbbells: ['reverse-fly'], bodyweight: ['prone-reverse-fly', 'prone-y-raise'] },
+  'face-pull': { dumbbells: ['reverse-fly', 'db-row'], bodyweight: ['prone-reverse-fly', 'prone-y-raise'] },
+  'upright-row': { dumbbells: ['db-upright-row', 'lateral-raise'], bodyweight: ['prone-y-raise', 'shoulder-tap', 'wall-slide'] },
+  'barbell-row': { dumbbells: ['db-row', 'chest-supported-row'], bodyweight: ['inverted-row', 'towel-row'] },
+  't-bar-row': { dumbbells: ['chest-supported-row', 'db-row'], bodyweight: ['inverted-row', 'towel-row'] },
+  'cable-row': { dumbbells: ['db-row', 'chest-supported-row'], bodyweight: ['towel-row', 'inverted-row'] },
+  'machine-row': { dumbbells: ['chest-supported-row', 'db-row'], bodyweight: ['inverted-row', 'towel-row'] },
+  'lat-pulldown': { dumbbells: ['db-pullover', 'db-row'], bodyweight: ['pull-up', 'inverted-row'] },
+  'straight-arm-pulldown': { dumbbells: ['db-pullover', 'chest-supported-row'], bodyweight: ['towel-row', 'superman', 'inverted-row'] },
+  'deadlift': { dumbbells: ['db-deadlift', 'db-rdl'], bodyweight: ['single-leg-rdl', 'glute-bridge', 'nordic-curl'] },
+  'barbell-curl': { dumbbells: ['db-curl', 'incline-curl'], bodyweight: ['towel-curl', 'doorway-curl', 'underhand-inverted-row'] },
+  'cable-curl': { dumbbells: ['db-curl', 'incline-curl', 'hammer-curl'], bodyweight: ['towel-curl', 'doorway-curl', 'underhand-inverted-row'] },
+  'preacher-curl': { dumbbells: ['concentration-curl', 'incline-curl'], bodyweight: ['doorway-curl', 'towel-curl'] },
+  'hammer-curl': { dumbbells: ['hammer-curl'], bodyweight: ['underhand-inverted-row', 'towel-curl', 'doorway-curl'] },
+  'incline-curl': { dumbbells: ['incline-curl'], bodyweight: ['towel-curl', 'doorway-curl'] },
+  'tricep-pushdown': { dumbbells: ['db-kickback', 'overhead-extension'], bodyweight: ['diamond-push-up', 'bench-dip', 'tricep-dip'] },
+  'rope-pushdown': { dumbbells: ['db-kickback', 'overhead-extension'], bodyweight: ['tricep-dip', 'bench-dip', 'diamond-push-up'] },
+  'cable-kickback': { dumbbells: ['db-kickback'], bodyweight: ['bench-dip', 'diamond-push-up'] },
+  'close-grip-bench': { dumbbells: ['diamond-push-up', 'db-bench-press'], bodyweight: ['diamond-push-up', 'push-up'] },
+  'skull-crusher': { dumbbells: ['overhead-extension', 'db-kickback'], bodyweight: ['diamond-push-up', 'bench-dip', 'tricep-dip'] },
+  'overhead-extension': { dumbbells: ['overhead-extension'], bodyweight: ['diamond-push-up', 'bench-dip'] },
+  'squat': { dumbbells: ['goblet-squat', 'bulgarian-split'], bodyweight: ['bodyweight-squat', 'split-squat', 'reverse-lunge'] },
+  'front-squat': { dumbbells: ['goblet-squat', 'bulgarian-split'], bodyweight: ['split-squat', 'bodyweight-squat', 'reverse-lunge'] },
+  'hack-squat': { dumbbells: ['goblet-squat', 'step-up'], bodyweight: ['split-squat', 'bodyweight-squat'] },
+  'leg-press': { dumbbells: ['bulgarian-split', 'lunge', 'step-up'], bodyweight: ['split-squat', 'reverse-lunge', 'bodyweight-squat'] },
+  'leg-extension': { dumbbells: ['step-up', 'lunge', 'goblet-squat'], bodyweight: ['reverse-lunge', 'split-squat', 'bodyweight-squat'] },
+  'bulgarian-split': { dumbbells: ['bulgarian-split'], bodyweight: ['split-squat', 'reverse-lunge'] },
+  'rdl': { dumbbells: ['db-rdl', 'db-deadlift'], bodyweight: ['single-leg-rdl', 'glute-bridge', 'nordic-curl'] },
+  'db-rdl': { dumbbells: ['db-rdl'], bodyweight: ['single-leg-rdl', 'glute-bridge'] },
+  'leg-curl': { dumbbells: ['nordic-curl', 'db-rdl'], bodyweight: ['nordic-curl', 'single-leg-rdl'] },
+  'seated-leg-curl': { dumbbells: ['nordic-curl', 'db-rdl'], bodyweight: ['nordic-curl', 'glute-bridge'] },
+  'good-morning': { dumbbells: ['db-rdl'], bodyweight: ['single-leg-rdl', 'superman'] },
+  'hip-thrust': { dumbbells: ['db-hip-thrust', 'glute-bridge'], bodyweight: ['glute-bridge', 'single-leg-rdl'] },
+  'cable-pull-through': { dumbbells: ['db-hip-thrust', 'db-rdl'], bodyweight: ['glute-bridge', 'single-leg-rdl'] },
+  'cable-kickback-glute': { dumbbells: ['glute-bridge', 'step-up'], bodyweight: ['glute-bridge', 'reverse-lunge'] },
+  'standing-calf-raise': { dumbbells: ['db-calf-raise', 'bw-calf-raise'], bodyweight: ['bw-calf-raise'] },
+  'seated-calf-raise': { dumbbells: ['db-calf-raise', 'bw-calf-raise'], bodyweight: ['bw-calf-raise'] },
+  'cable-crunch': { dumbbells: ['crunch', 'russian-twist'], bodyweight: ['crunch', 'russian-twist'] },
+};
+
+/**
+ * The exercise ids a template becomes for this equipment access, in template
+ * order. Movements the user can already do keep their slot (and are reserved
+ * first, so a substitute never duplicates one); the rest take the first
+ * substitute that is allowed and not already in the session. A chain that
+ * runs dry falls back to any allowed movement for the same muscle group —
+ * and if even that fails the slot is dropped rather than prescribing
+ * equipment the user does not have.
+ */
+export function resolveExerciseIds(
+  template: WorkoutTemplate,
+  access: EquipmentAccess | null | undefined,
+): string[] {
+  return resolveTemplateSlots(template, access).map((slot) => slot.exerciseId);
+}
+
+function resolveTemplateSlots(
+  template: WorkoutTemplate,
+  access: EquipmentAccess | null | undefined,
+): Array<{ slotIndex: number; exerciseId: string }> {
+  const allowed = allowedEquipmentFor(access);
+  if (!allowed) {
+    return template.exercises.map((e, slotIndex) => ({ slotIndex, exerciseId: e.exerciseId }));
+  }
+  const level = access === 'dumbbells' ? 'dumbbells' : 'bodyweight';
+  const canDo = (id: string) => {
+    const info = getExerciseById(id);
+    return !!info && allowed.includes(info.equipment);
+  };
+
+  const used = new Set(template.exercises.map((e) => e.exerciseId).filter(canDo));
+  const slots: Array<{ slotIndex: number; exerciseId: string }> = [];
+  template.exercises.forEach(({ exerciseId }, slotIndex) => {
+    if (canDo(exerciseId)) {
+      slots.push({ slotIndex, exerciseId });
+      return;
+    }
+    const chain = SUBSTITUTES[exerciseId]?.[level] ?? [];
+    let pick = chain.find((id) => canDo(id) && !used.has(id));
+    if (!pick) {
+      const muscle = getExerciseById(exerciseId)?.muscleGroup;
+      pick = exerciseCatalog.find(
+        (e) => e.muscleGroup === muscle && allowed.includes(e.equipment) && !used.has(e.id),
+      )?.id;
+    }
+    if (!pick) return; // Dropped rather than prescribing equipment they lack.
+    used.add(pick);
+    slots.push({ slotIndex, exerciseId: pick });
+  });
+  return slots;
+}
+
+// ---------------------------------------------------------------- deload
+//
+// A lighter week every fourth week only makes sense once there is training
+// to recover from. With fewer than 3 completed sessions there is nothing to
+// deload from, so a new user's first week is a normal week whatever the
+// calendar says. When it does apply it is labelled in plain language.
+
+export const DELOAD_MIN_COMPLETED_SESSIONS = 3;
+export const LIGHTER_WEEK_NOTE =
+  'Lighter week: easier weights and fewer sets on purpose, so your body can recover and come back stronger next week.';
+
+export function isLighterWeek(weekNumber: number, completedSessionCount: number): boolean {
+  return shouldDeload(weekNumber) && completedSessionCount >= DELOAD_MIN_COMPLETED_SESSIONS;
 }
 
 function applyCoachingModifier(weight: number, exerciseId: string, exerciseName: string, notes: CoachingNotes): number {
@@ -24,48 +169,32 @@ function applyCoachingModifier(weight: number, exerciseId: string, exerciseName:
   return Math.round((weight * modifier) / 5) * 5;
 }
 
-export function generateNextWorkout(
+function buildExercises(
+  template: WorkoutTemplate,
   profile: UserProfile,
   recentSessions: WorkoutSession[],
+  isDeload: boolean,
   coachingNotes?: CoachingNotes,
-  date?: string, // The day it's for, which decides the week number and deload. Defaults to today.
-): WorkoutSession {
-  const plan = getWorkoutPlan(profile.preferredSplit);
-  if (!plan) {
-    throw new Error(`Unknown split: ${profile.preferredSplit}`);
-  }
-
-  // Determine which template to use next
-  const lastSession = recentSessions.find(s => s.completed);
-  const template = getNextWorkoutTemplate(profile.preferredSplit, lastSession?.splitDay);
-  if (!template) {
-    throw new Error('No workout template available');
-  }
-
-  const today = date ? parseDateOnly(date) : new Date();
-  const weekNumber = getWeekNumber(today);
-  const isDeload = shouldDeload(weekNumber);
-
-  // Find the rating from the last completed session with the same split day
-  const lastSameSplitRating = recentSessions
-    .find(s => s.completed && s.splitDay === template.splitDay)
-    ?.rating;
-
-  const exercises: WorkoutExercise[] = template.exercises.map(templateExercise => {
-    const exerciseInfo = getExerciseById(templateExercise.exerciseId);
+  lastSameSplitRating?: number,
+): WorkoutExercise[] {
+  const resolved = resolveTemplateSlots(template, profile.equipment);
+  const bySlot = new Map(resolved.map((slot) => [slot.slotIndex, slot.exerciseId]));
+  return resolved.map(({ slotIndex, exerciseId }) => {
+    const templateExercise = template.exercises[slotIndex];
+    const exerciseInfo = getExerciseById(exerciseId);
     const exerciseType = exerciseInfo?.type ?? 'compound';
 
     // Find last weight used for this exercise
-    let lastWeight = getLastWeight(templateExercise.exerciseId, recentSessions);
+    let lastWeight = getLastWeight(exerciseId, recentSessions);
 
     // If no history, estimate starting weight based on experience
     if (lastWeight === 0) {
-      lastWeight = estimateStartingWeight(templateExercise.exerciseId, profile.experienceLevel, profile.gender);
+      lastWeight = estimateStartingWeight(exerciseId, profile.experienceLevel, profile.gender);
     }
 
     // Calculate progression (pass rating so algorithm can adjust intensity)
     const progression = calculateProgression(
-      templateExercise.exerciseId,
+      exerciseId,
       exerciseType,
       lastWeight,
       templateExercise.reps,
@@ -86,9 +215,12 @@ export function generateNextWorkout(
 
     // Apply coaching intensity overrides
     if (coachingNotes) {
-      const exerciseName = exerciseInfo?.name ?? templateExercise.exerciseId;
-      targetWeight = applyCoachingModifier(targetWeight, templateExercise.exerciseId, exerciseName, coachingNotes);
+      const exerciseName = exerciseInfo?.name ?? exerciseId;
+      targetWeight = applyCoachingModifier(targetWeight, exerciseId, exerciseName, coachingNotes);
     }
+
+    // Bodyweight movements carry no load, whatever progression says.
+    if (exerciseInfo?.equipment === 'bodyweight') targetWeight = 0;
 
     // Adjust for fat loss goal: slightly higher reps, shorter rest
     let restSeconds = templateExercise.restSeconds;
@@ -97,32 +229,78 @@ export function generateNextWorkout(
       restSeconds = Math.max(restSeconds - 15, 45);
     }
 
-    const workoutSets: WorkoutSet[] = Array.from({ length: sets }, (_, i) => ({
-      setNumber: i + 1,
+    const workoutSets: WorkoutSet[] = Array.from({ length: sets }, (_, j) => ({
+      setNumber: j + 1,
       targetReps: reps,
       targetWeight: targetWeight,
       completed: false,
     }));
 
+    // Superset pointers follow the substitution.
+    const supersetIndex = templateExercise.supersetWith
+      ? template.exercises.findIndex((e) => e.exerciseId === templateExercise.supersetWith)
+      : -1;
     return {
-      exerciseId: templateExercise.exerciseId,
-      exerciseName: exerciseInfo?.name ?? templateExercise.exerciseId,
+      exerciseId,
+      exerciseName: exerciseInfo?.name ?? exerciseId,
       sets: workoutSets,
       restSeconds,
       isSuperset: templateExercise.isSuperset,
-      supersetWith: templateExercise.supersetWith,
+      supersetWith: supersetIndex >= 0 ? bySlot.get(supersetIndex) : templateExercise.supersetWith,
     };
   });
+}
+
+export function generateNextWorkout(
+  profile: UserProfile,
+  recentSessions: WorkoutSession[],
+  coachingNotes?: CoachingNotes,
+  date?: string, // The day it's for, which decides the week number and deload. Defaults to today.
+  options?: {
+    /**
+     * Real completed sessions, for the lighter-week gate. Callers that chain
+     * generated sessions into recentSessions (marked completed so the split
+     * rotation advances) must pass this, or a first week would count its own
+     * planned sessions as history.
+     */
+    completedSessionCount?: number;
+  },
+): WorkoutSession {
+  const plan = getWorkoutPlan(profile.preferredSplit);
+  if (!plan) {
+    throw new Error(`Unknown split: ${profile.preferredSplit}`);
+  }
+
+  // Determine which template to use next
+  const lastSession = recentSessions.find(s => s.completed);
+  const template = getNextWorkoutTemplate(profile.preferredSplit, lastSession?.splitDay);
+  if (!template) {
+    throw new Error('No workout template available');
+  }
+
+  const today = date ? parseDateOnly(date) : new Date();
+  const weekNumber = getWeekNumber(today);
+  const completedCount = options?.completedSessionCount
+    ?? recentSessions.filter((s) => s.completed).length;
+  const isDeload = isLighterWeek(weekNumber, completedCount);
+
+  // Find the rating from the last completed session with the same split day
+  const lastSameSplitRating = recentSessions
+    .find(s => s.completed && s.splitDay === template.splitDay)
+    ?.rating;
+
+  const exercises = buildExercises(template, profile, recentSessions, isDeload, coachingNotes, lastSameSplitRating);
 
   return {
     sessionId: generateId(),
     date: toDateString(today),
-    name: isDeload ? `${template.name} (Deload)` : template.name,
+    name: isDeload ? `${template.name} (lighter week)` : template.name,
     splitDay: template.splitDay,
     exercises,
     completed: false,
     weekNumber,
     isDeload,
+    ...(isDeload && { notes: LIGHTER_WEEK_NOTE }),
   };
 }
 
@@ -162,6 +340,9 @@ function estimateStartingWeight(exerciseId: string, experience: string, gender: 
     'seated-leg-curl': 45, 'good-morning': 45, 'incline-curl': 12,
     'preacher-curl': 25, 'concentration-curl': 12, 'cable-lateral-raise': 10,
     'upright-row': 45, 't-bar-row': 55,
+    'db-pullover': 25, 'chest-supported-row': 25, 'db-deadlift': 35,
+    'db-hip-thrust': 35, 'db-kickback': 10, 'db-upright-row': 15,
+    'db-calf-raise': 25, 'db-fly': 15,
   };
 
   let weight = baseWeights[exerciseId] ?? 20;
@@ -194,7 +375,7 @@ export function generateWeekPlan(
   weekStart.setDate(today.getDate() - dayOfWeek);
 
   const weekNumber = getWeekNumber(weekStart);
-  const isDeload = shouldDeload(weekNumber);
+  const isDeload = isLighterWeek(weekNumber, recentSessions.filter((s) => s.completed).length);
   const sessions: WorkoutSession[] = [];
 
   // Use all templates in the plan for the week
@@ -214,50 +395,18 @@ export function generateWeekPlan(
       sessionDate.setDate(weekStart.getDate() + 1 + i);
     }
 
-    const exercises: WorkoutExercise[] = template.exercises.map(templateExercise => {
-      const exerciseInfo = getExerciseById(templateExercise.exerciseId);
-      const exerciseType = exerciseInfo?.type ?? 'compound';
-      let lastWeight = getLastWeight(templateExercise.exerciseId, accumulated);
-      if (lastWeight === 0) {
-        lastWeight = estimateStartingWeight(templateExercise.exerciseId, profile.experienceLevel, profile.gender);
-      }
-      const progression = calculateProgression(
-        templateExercise.exerciseId, exerciseType, lastWeight, templateExercise.reps, accumulated,
-      );
-      let targetWeight = progression.newWeight;
-      let sets = templateExercise.sets;
-      let reps = templateExercise.reps;
-      if (isDeload) {
-        const deloaded = applyDeload(targetWeight, sets);
-        targetWeight = deloaded.weight;
-        sets = deloaded.sets;
-      }
-      let restSeconds = templateExercise.restSeconds;
-      if (profile.goal === 'fat_loss') {
-        reps = Math.min(reps + 2, 15);
-        restSeconds = Math.max(restSeconds - 15, 45);
-      }
-      const workoutSets: WorkoutSet[] = Array.from({ length: sets }, (_, j) => ({
-        setNumber: j + 1, targetReps: reps, targetWeight, completed: false,
-      }));
-      return {
-        exerciseId: templateExercise.exerciseId,
-        exerciseName: exerciseInfo?.name ?? templateExercise.exerciseId,
-        sets: workoutSets, restSeconds,
-        isSuperset: templateExercise.isSuperset,
-        supersetWith: templateExercise.supersetWith,
-      };
-    });
+    const exercises = buildExercises(template, profile, accumulated, isDeload);
 
     const session: WorkoutSession = {
       sessionId: generateId(),
       date: toDateString(sessionDate),
-      name: isDeload ? `${template.name} (Deload)` : template.name,
+      name: isDeload ? `${template.name} (lighter week)` : template.name,
       splitDay: template.splitDay,
       exercises,
       completed: false,
       weekNumber,
       isDeload,
+      ...(isDeload && { notes: LIGHTER_WEEK_NOTE }),
     };
     sessions.push(session);
     accumulated = [session, ...accumulated];

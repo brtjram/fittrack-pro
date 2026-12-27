@@ -5,10 +5,11 @@ import { ChevronLeft, Sparkles, SlidersHorizontal, Check, Utensils, Dumbbell, Re
 import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
 import { AppliedBanner } from '../components/ui';
+import { FinishSetupScreen, ProfileLoadErrorScreen } from '../components/FinishSetupPrompt';
 import * as api from '../services/api';
 import { track } from '../services/analytics';
-import type { UserProfile } from '@fittrack/core';
-import { calculateMacroTargets } from '@fittrack/core';
+import type { ProfilePresence, UserProfile } from '@fittrack/core';
+import { calculateMacroTargets, canUpdateExistingProfile } from '@fittrack/core';
 
 const CONTROLS = [
   { icon: Utensils, title: 'Calories & macros' },
@@ -22,36 +23,54 @@ export function CoachModeScreen({ navigation }: { navigation: any }) {
   const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [presence, setPresence] = useState<ProfilePresence>('unknown');
   const [goalDraft, setGoalDraft] = useState('');
   const [applied, setApplied] = useState(false);
 
-  useEffect(() => {
-    api.getUserProfile().then((p) => {
-      setProfile(p ?? api.DEFAULT_PROFILE);
-      setGoalDraft(p?.aiCoachGoal ?? '');
+  const load = useCallback(() => {
+    setLoading(true);
+    api.getUserProfileState().then(({ presence: p, profile: prof }) => {
+      setPresence(p);
+      setProfile(prof ?? null);
+      setGoalDraft(prof?.aiCoachGoal ?? '');
       setLoading(false);
     });
   }, []);
+  useEffect(() => { load(); }, [load]);
 
   const commit = useCallback(async (patch: Partial<UserProfile>) => {
-    if (!profile) return;
+    if (!canUpdateExistingProfile(profile)) return;
     const next = { ...profile, ...patch };
     setProfile(next);
     setApplied(false);
     try {
-      await api.saveUserProfile({ ...next, id: profile.id });
+      // Existing profiles only: a toggle before setup must never create
+      // a fictional profile (audit finding #10).
+      await api.saveExistingProfile(profile, next);
       setApplied(true);
     } catch {
       setProfile(profile);
     }
   }, [profile]);
 
-  if (loading || !profile) {
+  if (loading) {
     return (
       <View style={[styles.centered, { backgroundColor: colors.canvas }]}>
         <ActivityIndicator size="large" color={colors.signal} />
       </View>
     );
+  }
+  if (presence === 'missing') {
+    return (
+      <FinishSetupScreen
+        title="Coach mode"
+        body="Who decides your numbers is part of setup — your goal there chooses AI coach or manual. Finish setup first, then change it here any time."
+        onBack={() => navigation.goBack()}
+      />
+    );
+  }
+  if (!profile) {
+    return <ProfileLoadErrorScreen title="Coach mode" onBack={() => navigation.goBack()} onRetry={load} />;
   }
 
   const isCoached = profile.goal === 'ai_coach';

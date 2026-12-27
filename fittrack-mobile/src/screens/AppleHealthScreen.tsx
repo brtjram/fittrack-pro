@@ -7,6 +7,7 @@ import { Fonts } from '../theme/fonts';
 import { SectionLabel, ListGroup, ListRow } from '../components/ui';
 import { getHealthKitStatus, setHealthKitEnabled, requestHealthKitPermissions, syncHealthKitToServer, RESYNC_DAYS, type HealthKitStatus } from '../services/healthkit';
 import { runManualSync, startHealthAutoSync, stopHealthAutoSync } from '../services/health-auto-sync';
+import { importHealthKitActivities } from '../services/activity-sync';
 import * as api from '../services/api';
 import { track } from '../services/analytics';
 import { backfillFoodToHealth, isFoodWriteEnabled, setFoodWriteEnabled } from '../services/food-log';
@@ -109,6 +110,7 @@ export function AppleHealthScreen({ navigation }: { navigation: any }) {
       const result = await runManualSync(() => syncHealthKitToServer(
         api.saveDailyActivity, api.addWeightEntry, days,
         days === RESYNC_DAYS ? (done, total) => setProgress({ done, total }) : undefined,
+        { syncWorkouts: importHealthKitActivities },
       ));
       // The number of days saved, not anything read from Health.
       track('healthkit_sync', { result: result.errors > 0 ? 'failure' : 'success', sample_count: result.synced });

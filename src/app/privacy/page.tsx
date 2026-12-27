@@ -92,8 +92,9 @@ export default function PrivacyPage() {
             to protect your information from unauthorised access.
           </p>
           <p className="mt-3">
-            We retain your data for as long as your account is active. You can request deletion at any time
-            (see §7).
+            We retain your data for as long as your account is active. You can delete your account and
+            all associated data at any time in the app under Profile → Delete account; deletion is
+            permanent and takes effect immediately (see also §7).
           </p>
         </Section>
 

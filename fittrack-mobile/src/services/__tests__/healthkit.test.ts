@@ -35,6 +35,7 @@ const mockHealthKit = {
   getLatestWeight: jest.fn(),
   getLatestBodyFatPercentage: jest.fn(),
   getLatestHeight: jest.fn(),
+  getSamples: jest.fn(),
 };
 
 jest.mock('react-native-health', () => mockHealthKit);
@@ -53,7 +54,7 @@ jest.mock('expo-secure-store', () => {
   };
 });
 
-import { fetchHealthKitData, syncHealthKitToServer, RESYNC_DAYS } from '../healthkit';
+import { fetchHealthKitData, fetchHealthKitWorkouts, syncHealthKitToServer, RESYNC_DAYS } from '../healthkit';
 
 function localMidnight(daysAgo: number): Date {
   const d = new Date();
@@ -80,6 +81,7 @@ beforeEach(() => {
   mockHealthKit.getSleepSamples.mockImplementation((_o, cb) => cb(null, []));
   mockHealthKit.getLatestWeight.mockImplementation((_o, cb) => cb(null, null));
   mockHealthKit.getLatestBodyFatPercentage.mockImplementation((_o, cb) => cb(null, null));
+  mockHealthKit.getSamples.mockImplementation((_o, cb) => cb(null, []));
 });
 
 describe('fetchHealthKitData — request contract sent to native', () => {
@@ -415,5 +417,62 @@ describe('syncHealthKitToServer', () => {
     const result = await syncHealthKitToServer(syncActivity, syncWeight, 7);
 
     expect(result.hasData).toBe(false);
+  });
+});
+
+describe('fetchHealthKitWorkouts — off-plan exercise import', () => {
+  it('maps workout names to activity types and derives duration from start/end', async () => {
+    const start = localMidnight(0);
+    start.setHours(7, 0, 0, 0);
+    const end = new Date(start.getTime() + 45 * 60000);
+    mockHealthKit.getSamples.mockImplementation((_o, cb) =>
+      cb(null, [{ activityName: 'Swimming', startDate: start.toISOString(), endDate: end.toISOString(), calories: 400 }]),
+    );
+
+    const result = await fetchHealthKitWorkouts(7);
+
+    expect(mockHealthKit.getSamples.mock.calls[0][0].type).toBe('Workout');
+    expect(result).toEqual([{
+      date: localDateString(start),
+      type: 'swim',
+      durationMin: 45,
+      source: 'healthkit',
+      startedAt: start.toISOString(),
+      externalId: `hk:${start.toISOString()}:Swimming`,
+    }]);
+    // Calories are never imported: the deficit already counts active energy.
+    expect(result[0]).not.toHaveProperty('calories');
+  });
+
+  it('a denied Workout permission resolves empty instead of failing the sync', async () => {
+    mockHealthKit.getSamples.mockImplementation((_o, cb) => cb('permission denied', null));
+    await expect(fetchHealthKitWorkouts(7)).resolves.toEqual([]);
+  });
+
+  it('sync passes workouts to syncWorkouts; its failure counts but does not block days', async () => {
+    const start = localMidnight(0);
+    start.setHours(18, 0, 0, 0);
+    mockHealthKit.getSamples.mockImplementation((_o, cb) =>
+      cb(null, [{
+        activityName: 'Running',
+        startDate: start.toISOString(),
+        endDate: new Date(start.getTime() + 30 * 60000).toISOString(),
+      }]),
+    );
+    mockHealthKit.getDailyStepCountSamples.mockImplementation((_o, cb) =>
+      cb(null, [{ startDate: localMidnight(0).toISOString(), value: 5000 }]),
+    );
+    const syncActivity = jest.fn().mockResolvedValue(undefined);
+    const syncWorkouts = jest.fn().mockRejectedValue(new Error('server down'));
+
+    const result = await syncHealthKitToServer(
+      syncActivity, jest.fn().mockResolvedValue(undefined), 7, undefined, { syncWorkouts },
+    );
+
+    expect(syncActivity).toHaveBeenCalled();
+    expect(syncWorkouts).toHaveBeenCalledWith([
+      expect.objectContaining({ type: 'run', durationMin: 30, source: 'healthkit' }),
+    ]);
+    expect(result.errors).toBe(1);
   });
 });

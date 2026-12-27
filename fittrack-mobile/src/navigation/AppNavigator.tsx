@@ -11,6 +11,7 @@ import { DashboardScreen } from '../screens/DashboardScreen';
 import { WorkoutsScreen } from '../screens/WorkoutsScreen';
 import { WorkoutSessionScreen } from '../screens/WorkoutSessionScreen';
 import { WorkoutSummaryScreen } from '../screens/WorkoutSummaryScreen';
+import { LogActivityScreen } from '../screens/LogActivityScreen';
 import { NutritionScreen } from '../screens/NutritionScreen';
 import { FoodSearchScreen } from '../screens/FoodSearchScreen';
 import { LogFoodScreen } from '../screens/LogFoodScreen';
@@ -58,6 +59,7 @@ function TrainStackNavigator() {
       <TrainStack.Screen name="WorkoutsList" component={WorkoutsScreen} options={{ headerShown: false }} />
       <TrainStack.Screen name="WorkoutSession" component={WorkoutSessionScreen} options={{ headerShown: false }} />
       <TrainStack.Screen name="WorkoutSummary" component={WorkoutSummaryScreen} options={{ headerShown: false, gestureEnabled: false }} />
+      <TrainStack.Screen name="LogActivity" component={LogActivityScreen} options={{ headerShown: false }} />
     </TrainStack.Navigator>
   );
 }

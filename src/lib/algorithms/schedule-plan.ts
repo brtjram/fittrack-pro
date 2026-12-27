@@ -203,3 +203,117 @@ export function describeSchedule(outcome: ScheduleOutcome): string {
     ...section('Not scheduled, that day has passed', skipped),
   ].join('\n\n');
 }
+
+// ---------------------------------------------------------- training days
+
+/**
+ * The user's chosen training weekdays as Sunday-based offsets (0=Sun..6=Sat).
+ * Stored trainingDays is Mon=1..Sun=7, comma-separated ("1,2,4,5").
+ * Unparseable or empty input returns [] so callers can fall back.
+ */
+export function parseTrainingDays(trainingDays: string | null | undefined): number[] {
+  if (!trainingDays) return [];
+  const offsets = new Set<number>();
+  for (const part of trainingDays.split(',')) {
+    const day = Number(part.trim());
+    if (Number.isInteger(day) && day >= 1 && day <= 7) offsets.add(day % 7);
+  }
+  return [...offsets].sort((a, b) => a - b);
+}
+
+/**
+ * Exactly the days the user picked, when they picked any. The split's fixed
+ * offsets are only a fallback for profiles that predate the day picker
+ * (trainingDays missing) — a 2-day user gets 2 sessions, not the split's 3.
+ */
+export function resolveTrainingOffsets(
+  trainingDays: string | null | undefined,
+  fallbackOffsets: number[],
+): number[] {
+  const picked = parseTrainingDays(trainingDays);
+  return picked.length > 0 ? picked : fallbackOffsets;
+}
+
+// --------------------------------------------------------------- marathon
+
+/**
+ * Marathon is not a preset goal: onboarding saves goal='ai_coach' with the
+ * stated goal in aiCoachGoal ("Train for a marathon while keeping my
+ * strength…", or the user's own words). The generator keys off that text so
+ * a marathon week includes running without waiting for a coach chat.
+ */
+export function isMarathonGoal(goal: string | null | undefined, aiCoachGoal: string | null | undefined): boolean {
+  return goal === 'ai_coach' && /marathon|26\.2/i.test(aiCoachGoal ?? '');
+}
+
+export interface MarathonWeekLayout {
+  /** Sunday-based offsets that get a strength session. */
+  liftingOffsets: number[];
+  /** Run sessions for one week; dayOffset is Sunday-based (0=Sun..6=Sat). */
+  runs: CardioSessionInput[];
+}
+
+const EASY_RUN_NOTES =
+  'Easy run at a conversational pace — you should be able to talk in full sentences the whole way. If you are gasping, slow down. Walk breaks are fine.';
+const LONGER_RUN_NOTES =
+  'Your longer run this week. Keep it easy and conversational the whole way — slower than you think. Walk breaks are fine; finishing comfortably matters more than pace.';
+
+/**
+ * How a marathon week splits the user's training days between running and
+ * strength. Total sessions never exceed the days picked: 2 days = 1 longer
+ * run + 1 strength, 3 = 2 runs + 1 strength, 4 = 2 + 2, 5 = 3 runs + 2
+ * strength, 6 = 4 runs + 2 strength. The longer run lands on the last
+ * training day; the rest alternate easy run / strength backwards from it,
+ * so the day before the longer run is never a lifting day when it can be
+ * an easy run instead.
+ *
+ * Durations scale with experience and grow gently with completed runs
+ * (+5 minutes every two finished runs, capped) instead of jumping.
+ */
+export function marathonWeekLayout(
+  offsets: number[],
+  experienceLevel: string,
+  completedRuns = 0,
+): MarathonWeekLayout {
+  const days = [...new Set(offsets)].sort((a, b) => a - b);
+  if (days.length === 0) return { liftingOffsets: [], runs: [] };
+
+  const strengthCount = days.length <= 3 ? 1 : 2;
+  const runCount = Math.min(4, days.length - strengthCount);
+  const used = days.slice(0, strengthCount + runCount);
+
+  const base = experienceLevel === 'advanced'
+    ? { easy: 45, longer: 100 }
+    : experienceLevel === 'intermediate'
+      ? { easy: 35, longer: 70 }
+      : { easy: 25, longer: 45 };
+  const growthSteps = Math.floor(Math.max(0, completedRuns) / 2);
+  const easyMinutes = base.easy + Math.min(15, growthSteps * 5);
+  const longerMinutes = base.longer + Math.min(30, growthSteps * 5);
+
+  const longerDay = used[used.length - 1];
+  const rest = used.slice(0, -1);
+  let easyLeft = runCount - 1;
+  let strengthLeft = strengthCount;
+  const liftingOffsets: number[] = [];
+  const runs: CardioSessionInput[] = [{
+    dayOffset: longerDay, name: 'Longer Run', durationMinutes: longerMinutes, notes: LONGER_RUN_NOTES,
+  }];
+  // Fill backwards from the longer run, alternating easy / strength.
+  let preferEasy = true;
+  for (let i = rest.length - 1; i >= 0; i--) {
+    const takeEasy = easyLeft > 0 && (preferEasy || strengthLeft === 0);
+    if (takeEasy) {
+      runs.push({ dayOffset: rest[i], name: 'Easy Run', durationMinutes: easyMinutes, notes: EASY_RUN_NOTES });
+      easyLeft--;
+    } else {
+      liftingOffsets.push(rest[i]);
+      strengthLeft--;
+    }
+    preferEasy = !preferEasy;
+  }
+  return {
+    liftingOffsets: liftingOffsets.sort((a, b) => a - b),
+    runs: runs.sort((a, b) => a.dayOffset - b.dayOffset),
+  };
+}

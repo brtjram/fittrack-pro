@@ -21,6 +21,7 @@ its own over HTTP. Both use the same rules, in
 | `food_moved` | `from_meal`, `to_meal`, `scope`: item, meal; `item_count` | Logged food moved to another meal slot the same day |
 | `workout_completed` | none | A workout is finished for the first time |
 | `workout_rescheduled` | `kind`: move, swap, stack | The server moved a workout |
+| `activity_logged` | `type`: swim, run, cycle, row, hike, walk, yoga, sports, strength, other; `source`: manual, healthkit; `off_plan` | Off-plan exercise was logged by hand, or newly imported from Apple Health during a sync (imports from the last 7 days only, so a re-sync backfill doesn't flood it). Never duration, distance or intensity |
 | `weigh_in_logged` | none | Saved from the weigh-in screen |
 | `healthkit_sync` | `result`, `sample_count` (days saved) | "Sync now", "Re-sync", turning sync on, or an [automatic sync](health-auto-sync.md) that wasn't skipped. `failure` includes some days failing |
 | `healthkit_backfill` | `result`, `entry_count` (food entries) | "Add food from the last … days" |
@@ -34,10 +35,13 @@ its own over HTTP. Both use the same rules, in
 | `onboarding_step` | `step`: welcome, goal, stats, training, nutrition, plan, permissions, done | An onboarding step became visible. Step names only, never the answers |
 | `onboarding_completed` | none | Setup finished (the done step was reached) |
 | `onboarding_skipped` | `at_step` (same step names) | "Skip setup" / "I'll do this later" was tapped. Skipping a single step just advances and shows as the next `onboarding_step` |
+| `setup_prompt_shown` | `source`: today, settings, food, train, profile | The persistent "Finish setup" prompt appeared for an account with no profile yet (skipped setup). Once per prompt mount |
+| `setup_prompt_tapped` | `source`: today, settings, food, train, profile | A "Finish setup" prompt, row or generate CTA was tapped to re-enter setup |
 | `survey_shown` | `survey_id` (fixed id) | An in-app one-question survey card appeared. Local config, not PostHog surveys — see [feedback.md](feedback.md) |
 | `survey_answered` | `survey_id`, `answer` (fixed word) | A survey answer was tapped. The optional comment goes through feedback, never analytics |
 | `survey_dismissed` | `survey_id` | A survey card was dismissed without answering |
 | `feedback_submitted` (server) | `category`: bug, idea, other; `source`: profile, shake, survey; `has_screenshot` | Feedback was saved by `/api/feedback`. Never the message or screenshot |
+| `account_deleted` (server) | none | `DELETE /api/account` was authorized, just before the account and all its data are deleted. No properties, so nothing about the person is kept in the event |
 | `coach_tool_outcome` (server) | `tool`, `result`, `added_count`, `replaced_count`, `kept_count` (workouts) | The coach ran a tool in `/api/chat`. Counts are only for `schedule_workout_plan` |
 
 `food_logged` methods: `ai` is a photo or description, `search` includes tapping

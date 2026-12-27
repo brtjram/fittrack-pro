@@ -159,6 +159,13 @@ describe(`coach schedule: replacing a plan [${TARGET}]`, () => {
   });
 
   it('does not stack an intensity change or a deload onto the second week', async () => {
+    // A lighter week needs training history to recover from (audit #5):
+    // seed 3 completed sessions, ending on lower-b so upper-a comes next.
+    rows = [
+      session('h1', '2026-12-07', { completed: true, splitDay: 'upper-b', exercises: '[]' }),
+      session('h2', '2026-12-09', { completed: true, splitDay: 'lower-a', exercises: '[]' }),
+      session('h3', '2026-12-11', { completed: true, splitDay: 'lower-b', exercises: '[]' }),
+    ];
     await act({}, { ...profile, coachingNotes: JSON.stringify({ intensityModifier: 1.1 }) });
     const bench = added().filter((r) => r.splitDay === 'upper-a').map((r) => JSON.parse(r.exercises)[0].sets[0].targetWeight);
     // 145 lb plus 10%, then the same 145 with one deload and one 10%.

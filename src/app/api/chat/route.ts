@@ -14,10 +14,12 @@ import {
   rememberInsightAction,
 } from '@/lib/services/coach-actions-service';
 import { getChallengePhase } from '@/lib/algorithms/challenge-phases';
+import { buildCoachProfileContext } from '@/lib/algorithms/coach-context';
 import { modelContext, type ChatTurn } from '@/lib/algorithms/coach-thread';
 import { NarrationFilter, stripToolNarration } from '@/lib/algorithms/coach-narration';
 import { clearCoachThread, getCoachThread, saveCoachExchange } from '@/lib/services/coach-thread-service';
 import { captureServerEvent } from '@/lib/services/analytics-server';
+import { getOffPlanCoachContext } from '@/lib/services/activity-log-service';
 import { AI_MODEL, EMPTY_USAGE, mergeUsage, normalizeUsage, type AiUsageTokens } from '@/lib/algorithms/ai-usage';
 import { checkAiQuota, logAiUsage } from '@/lib/services/ai-usage-service';
 import { ANALYTICS_OPT_OUT_HEADER, type CoachTool } from '@fittrack/core';
@@ -92,14 +94,14 @@ const scheduleWorkoutPlanTool: Anthropic.Tool = {
       },
       cardioSessions: {
         type: 'array',
-        description: 'Optional standalone cardio/movement sessions to add on top of the split, if the goal calls for it (e.g. zone-2 cardio, incline walks). Each becomes a real scheduled session, once, on the day given, and can share a day with lifting. It replaces cardio already planned that day, so resend a session to change its length. A day already past moves to next week.',
+        description: 'Optional standalone cardio/movement sessions to add on top of the split, if the goal calls for it (e.g. an easy run at a conversational pace, incline walks). Describe cardio in plain language — never heart-rate zone labels. Each becomes a real scheduled session, once, on the day given, and can share a day with lifting. It replaces cardio already planned that day, so resend a session to change its length. A day already past moves to next week.',
         items: {
           type: 'object',
           properties: {
             dayOffset: { type: 'number', description: '0 = Sunday of this week, 6 = Saturday, 7 = Sunday of next week, 13 = Saturday of next week.' },
-            name: { type: 'string', description: 'e.g. "Zone 2 Cardio" or "Incline Walk".' },
+            name: { type: 'string', description: 'e.g. "Easy Run" or "Incline Walk". Plain language, no heart-rate zone labels.' },
             durationMinutes: { type: 'number', description: 'Prescribed duration in minutes.' },
-            notes: { type: 'string', description: 'Any guidance for the session (intensity, heart rate zone, etc).' },
+            notes: { type: 'string', description: 'Any guidance for the session in plain language (e.g. "conversational pace — you should be able to talk in full sentences").' },
           },
           required: ['dayOffset', 'name'],
         },
@@ -222,6 +224,8 @@ Confirm to the user what you've saved/scheduled after calling a tool.
 
 Never narrate your tool use. Do not write things like "[Calling save_coaching_instructions: ...]" or parenthetical asides about what you are calling, saving or scheduling internally, and never mention tool names. The user should only see natural coaching conversation: say what you're doing in plain words if needed ("I'll save that now"), use the tool silently, then confirm the result.
 
+Describe cardio in plain language: "easy run, conversational pace", "longer run", "steady walk". Never use heart-rate zone labels or similar jargon in workout names, notes or advice.
+
 You have long-term memory of this user from past sessions (below, if any exists). Actively use it: reference what's worked or hasn't, respect stated constraints without being asked again, and let outcomes from past changes inform new recommendations instead of starting from scratch each time.`;
 
 // Cache breakpoint on the last tool: tool definitions are part of the
@@ -246,10 +250,13 @@ async function handleChat(request: NextRequest, userId: string) {
   const { messages: rawMessages } = await request.json() as { messages: ChatTurn[] };
   const messages = modelContext(rawMessages);
 
-  const [profile, challenge, coachMemories] = await Promise.all([
+  const [profile, challenge, coachMemories, offPlanContext] = await Promise.all([
     prisma.fitnessProfile.findUnique({ where: { userId } }),
     prisma.transformationChallenge.findUnique({ where: { userId } }),
     getRecentCoachMemories(userId),
+    // Recent exercise outside the plan; null when there is none. Per-user,
+    // so it belongs in the uncached context block below, never the static one.
+    getOffPlanCoachContext(userId),
   ]);
 
   const todayDate = new Date().toISOString().split('T')[0];
@@ -261,8 +268,12 @@ async function handleChat(request: NextRequest, userId: string) {
     dynamicContext += `\n\nCoaching memory (accumulated across past sessions):\n${memoryContext}`;
   }
 
+  if (offPlanContext) {
+    dynamicContext += `\n\n${offPlanContext}`;
+  }
+
   if (profile) {
-    dynamicContext += `\n\nUser profile: ${profile.name}, ${profile.age}yo ${profile.gender}, ${profile.currentWeightLbs}lbs, goal: ${profile.goal}, experience: ${profile.experienceLevel}, split: ${profile.preferredSplit}${profile.equipment ? `, equipment: ${profile.equipment}` : ''}.`;
+    dynamicContext += `\n\n${buildCoachProfileContext(profile)}`;
 
     if (profile.goal === 'ai_coach') {
       dynamicContext += profile.aiCoachGoal
@@ -323,7 +334,7 @@ async function handleChat(request: NextRequest, userId: string) {
     if (lastUserMessage?.role === 'user') await saveCoachExchange(userId, lastUserMessage.content, stripToolNarration(reply));
   };
   const keywordMightHaveInstructions = lastUserMessage?.role === 'user' &&
-    /\b(intense|intensity|harder|heavier|lighter|easier|reduce|increase|lower|higher|less|more|change|adjust|modify|swap|replace|drop|add|switch|cut|maintain|focus|avoid|skip|plan|schedule|regenerate|generate|calorie|calories|macro|macros|diet|target|targets|bulk|deficit|surplus|protein|carbs|nutrition|workout|week|injur|hurt|pain|sore|allerg|prefer|dislike|hate|love|worked|working|isn't working|wasn't working|stall|plateau|energy|sleep|goal|marathon|race|train for|ai coach)\b/i.test(lastUserMessage.content);
+    /\b(intense|intensity|harder|heavier|lighter|easier|reduce|increase|lower|higher|less|more|change|adjust|modify|swap|replace|drop|add|switch|cut|maintain|focus|avoid|skip|plan|schedule|regenerate|generate|calorie|calories|macro|macros|diet|target|targets|bulk|deficit|surplus|protein|carbs|nutrition|workout|week|injur|hurt|pain|sore|allerg|prefer|dislike|hate|love|worked|working|isn't working|wasn't working|stall|plateau|energy|sleep|goal|marathon|race|train for|ai coach|swim|swam|ran|cycl|bike|hike|hiked|yoga|instead)\b/i.test(lastUserMessage.content);
 
   // AI Coach Mode with a stated goal but no targets set yet owes the user a
   // plan on the very next message, per the system prompt above — don't let

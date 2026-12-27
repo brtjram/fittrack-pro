@@ -1,4 +1,4 @@
-import type { UserProfile, ActivityLevel, Goal, ExperienceLevel, WorkoutSplit } from '@/types';
+import type { UserProfile, ActivityLevel, EquipmentAccess, Goal, ExperienceLevel, WorkoutSplit } from '@/types';
 
 export interface FitnessProfileRow {
   name: string;
@@ -11,6 +11,11 @@ export interface FitnessProfileRow {
   goal: string;
   experienceLevel: string;
   preferredSplit: string;
+  // Optional so older callers/fixtures without these columns still typecheck;
+  // the Prisma row always carries them.
+  equipment?: string | null;
+  trainingDays?: string | null;
+  aiCoachGoal?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -27,6 +32,9 @@ export function toCalcUserProfile(row: FitnessProfileRow): UserProfile {
     goal: row.goal as Goal,
     experienceLevel: row.experienceLevel as ExperienceLevel,
     preferredSplit: row.preferredSplit as WorkoutSplit,
+    equipment: (row.equipment ?? null) as EquipmentAccess | null,
+    trainingDays: row.trainingDays ?? undefined,
+    aiCoachGoal: row.aiCoachGoal ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
