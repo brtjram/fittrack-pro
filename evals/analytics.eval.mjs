@@ -36,6 +36,8 @@ const VALID = {
   healthkit_backfill: { result: 'failure', entry_count: 0 }, avatar_updated: { action: 'removed' }, adaptive_plan_applied: {},
   analytics_opt_out_changed: { opted_out: false }, login_started: { method: 'google' },
   login_completed: { method: 'apple', is_new_user: true }, login_failed: { method: 'email', reason: 'invalid_credentials' },
+  onboarding_started: {}, onboarding_step: { step: 'stats' },
+  onboarding_completed: {}, onboarding_skipped: { at_step: 'goal' },
   survey_shown: { survey_id: 'coach_discoverability' },
   survey_answered: { survey_id: 'coach_discoverability', answer: 'yes' },
   survey_dismissed: { survey_id: 'coach_discoverability' },
@@ -478,7 +480,7 @@ describe(`analytics: app wiring (static) [${TARGET}]`, () => {
   });
 
   it('identifies by id once the session is known, and resets on sign-out', () => {
-    assert.match(read('App.tsx'), /const userId = user\?\.id;\s+useEffect\(\(\) => \{\s+if \(loading\) return;\s+if \(userId\) identify\(userId\);\s+else resetAnalytics\(\);\s+\}, \[loading, userId\]\)/);
+    assert.match(read('App.tsx'), /const userId = user\?\.id;[\s\S]*?useEffect\(\(\) => \{\s+if \(loading\) return;\s+if \(userId\) identify\(userId\);\s+else resetAnalytics\(\);\s+\}, \[loading, userId\]\)/);
   });
 
   it('coach requests carry the opt-out', () => {

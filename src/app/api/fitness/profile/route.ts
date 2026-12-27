@@ -16,7 +16,7 @@ export async function PUT(request: NextRequest) {
   if (userId instanceof NextResponse) return userId;
 
   const body = await request.json();
-  const { name, age, gender, heightCm, currentWeightLbs, targetWeightLbs, activityLevel, goal, experienceLevel, preferredSplit, healthSyncApiKey, trackCycle, cycleLength, lastPeriodDate, aiCoachGoal, weightUnit, heightUnit, energyUnit, weekStartsOn, trainingDays, sessionLengthMin, nutritionTargetOverride } = body;
+  const { name, age, gender, heightCm, currentWeightLbs, targetWeightLbs, activityLevel, goal, experienceLevel, preferredSplit, healthSyncApiKey, trackCycle, cycleLength, lastPeriodDate, aiCoachGoal, weightUnit, heightUnit, energyUnit, weekStartsOn, trainingDays, sessionLengthMin, equipment, nutritionTargetOverride } = body;
 
   // In AI Coach Mode / the Transformation Challenge, stepTarget is set by the
   // coach/current phase (via schedule_workout_plan / applyTransformationChallengePhaseAction)
@@ -30,8 +30,11 @@ export async function PUT(request: NextRequest) {
       name, age, gender, heightCm, currentWeightLbs, targetWeightLbs,
       activityLevel, goal, experienceLevel, preferredSplit, healthSyncApiKey,
       trackCycle, cycleLength, lastPeriodDate, nutritionTargetOverride,
-      weightUnit, heightUnit, energyUnit, weekStartsOn, trainingDays, sessionLengthMin,
-      ...(goal === 'ai_coach' && { aiCoachGoal }),
+      weightUnit, heightUnit, energyUnit, weekStartsOn, trainingDays, sessionLengthMin, equipment,
+      // Onboarding saves the user's stated goal in their own words for every
+      // goal, not just AI-coach mode, so it is there if they switch modes.
+      // Only overwrite when the caller sent it.
+      ...(aiCoachGoal !== undefined && { aiCoachGoal }),
       ...(!ownsStepTarget && { stepTarget }),
     },
     create: {
@@ -39,7 +42,8 @@ export async function PUT(request: NextRequest) {
       activityLevel, goal, experienceLevel, preferredSplit, healthSyncApiKey,
       trackCycle: trackCycle ?? false, cycleLength, lastPeriodDate, stepTarget,
       nutritionTargetOverride,
-      aiCoachGoal: goal === 'ai_coach' ? aiCoachGoal : undefined,
+      aiCoachGoal: aiCoachGoal ?? undefined,
+      equipment: equipment ?? undefined,
       weightUnit: weightUnit ?? 'lb', heightUnit: heightUnit ?? 'cm',
       energyUnit: energyUnit ?? 'kcal', weekStartsOn: weekStartsOn ?? 'mon',
       trainingDays: trainingDays ?? '1,2,4,5,6', sessionLengthMin: sessionLengthMin ?? 60,

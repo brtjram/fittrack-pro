@@ -139,6 +139,9 @@ const statements = [
   `ALTER TABLE "FitnessProfile" ADD COLUMN "trainingDays" TEXT NOT NULL DEFAULT '1,2,4,5,6'`,
   `ALTER TABLE "FitnessProfile" ADD COLUMN "sessionLengthMin" INTEGER NOT NULL DEFAULT 60`,
 
+  // Added for guided onboarding (queue item 31): what the user can train with.
+  `ALTER TABLE "FitnessProfile" ADD COLUMN "equipment" TEXT`,
+
   `CREATE TABLE IF NOT EXISTS "CoachMemory" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "userId" TEXT NOT NULL,

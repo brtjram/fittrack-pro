@@ -125,6 +125,35 @@ export async function getUserProfile(): Promise<UserProfile | undefined> {
   return data ?? undefined;
 }
 
+// Whether a FitnessProfile row exists, for the onboarding gate. Unlike
+// getUserProfile() this separates "no profile yet" (brand-new account) from
+// "could not tell" (offline/server error), so an existing user is never
+// dropped into onboarding by a failed fetch. No retries: this runs at
+// launch, and 'unknown' simply defers the check to the next launch.
+export async function fetchProfilePresence(): Promise<'exists' | 'missing' | 'unknown'> {
+  try {
+    const token = await getToken();
+    if (!token) return 'unknown';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch(`${API_BASE}/api/fitness/profile`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
+      });
+      if (!res.ok) return 'unknown';
+      const data = await res.json().catch(() => undefined);
+      if (data === null) return 'missing';
+      if (data && typeof data === 'object') return 'exists';
+      return 'unknown';
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return 'unknown';
+  }
+}
+
 export async function saveUserProfile(profile: Partial<UserProfile>): Promise<void> {
   const res = await apiFetch('/api/fitness/profile', {
     method: 'PUT',

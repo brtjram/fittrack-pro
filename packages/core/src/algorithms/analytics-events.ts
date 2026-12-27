@@ -15,6 +15,8 @@ export type CoachTool =
   | 'save_coaching_instructions' | 'schedule_workout_plan' | 'set_nutrition_targets'
   | 'set_ai_coach_goal' | 'remember_insight';
 type Outcome = 'success' | 'failure';
+export type OnboardingStepName =
+  | 'welcome' | 'goal' | 'stats' | 'training' | 'nutrition' | 'plan' | 'permissions' | 'done';
 type NoProps = Record<never, never>;
 
 export interface AppAnalyticsEvents {
@@ -42,6 +44,12 @@ export interface AppAnalyticsEvents {
   login_failed: { method: 'apple' | 'google' | 'email'; reason: 'cancelled' | 'invalid_credentials' | 'account_exists' | 'unavailable' | 'network' | 'unknown' };
   // In-app micro-surveys (local config, not PostHog surveys). Fixed ids/answers
   // only; the optional comment goes through feedback, never analytics.
+  // First-run onboarding funnel. Step names only (keep in sync with
+  // ONBOARDING_STEPS in onboarding.ts) — never the answers.
+  onboarding_started: NoProps;
+  onboarding_step: { step: OnboardingStepName };
+  onboarding_completed: NoProps;
+  onboarding_skipped: { at_step: OnboardingStepName };
   survey_shown: { survey_id: 'coach_discoverability' };
   survey_answered: { survey_id: 'coach_discoverability'; answer: 'yes' | 'no' };
   survey_dismissed: { survey_id: 'coach_discoverability' };
@@ -105,6 +113,14 @@ export const ANALYTICS_EVENTS: Checks = {
   login_started: { method: oneOf('apple', 'google', 'email') },
   login_completed: { method: oneOf('apple', 'google', 'email'), is_new_user: isBoolean },
   login_failed: { method: oneOf('apple', 'google', 'email'), reason: oneOf('cancelled', 'invalid_credentials', 'account_exists', 'unavailable', 'network', 'unknown') },
+  onboarding_started: {},
+  onboarding_step: {
+    step: oneOf('welcome', 'goal', 'stats', 'training', 'nutrition', 'plan', 'permissions', 'done'),
+  },
+  onboarding_completed: {},
+  onboarding_skipped: {
+    at_step: oneOf('welcome', 'goal', 'stats', 'training', 'nutrition', 'plan', 'permissions', 'done'),
+  },
   survey_shown: { survey_id: oneOf('coach_discoverability') },
   survey_answered: { survey_id: oneOf('coach_discoverability'), answer: oneOf('yes', 'no') },
   survey_dismissed: { survey_id: oneOf('coach_discoverability') },
