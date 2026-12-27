@@ -25,7 +25,9 @@ its own over HTTP. Both use the same rules, in
 | `avatar_updated` | `action`: set, removed | A photo was uploaded or removed |
 | `adaptive_plan_applied` | none | The calorie suggestion was applied from Profile |
 | `analytics_opt_out_changed` | `opted_out` | The switch in Profile. When turning it off, this is the last event |
-| `login_completed` | `method`: apple, google, email | A sign-in succeeded |
+| `login_started` | `method`: apple, google, email | A sign-in attempt began |
+| `login_completed` | `method`: apple, google, email; `is_new_user` | A sign-in succeeded (`is_new_user` when known: social first sign-in, email sign-up) |
+| `login_failed` | `method`: apple, google, email; `reason`: cancelled, invalid_credentials, account_exists, unavailable, network, unknown | A sign-in attempt failed or was dismissed |
 | `coach_tool_outcome` (server) | `tool`, `result`, `added_count`, `replaced_count`, `kept_count` (workouts) | The coach ran a tool in `/api/chat`. Counts are only for `schedule_workout_plan` |
 
 `food_logged` methods: `ai` is a photo or description, `search` includes tapping
