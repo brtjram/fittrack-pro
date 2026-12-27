@@ -17,6 +17,8 @@ export * from './algorithms/analytics-events';
 export * from './algorithms/move-meal';
 export * from './algorithms/feedback';
 export * from './algorithms/onboarding';
+export * from './algorithms/setup-state';
+export * from './algorithms/off-plan-activity';
 
 // Utils
 export * from './utils';

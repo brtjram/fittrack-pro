@@ -15,8 +15,9 @@ const MANUAL_WAIT_MS = 10 * 1000;
 // What to observe in HealthKit. react-native-health can't do the others we read:
 // - BodyMass isn't in its supportedEvents, and emitting it is an error.
 // - SleepAnalysis is, but its quantityTypeFromName() doesn't know the name and
-//   falls back to *workouts*, which we have no permission to read.
-// Both are read by every sync anyway, whatever triggered it.
+//   falls back to *workouts*.
+// Both are read by every sync anyway, whatever triggered it — workouts too,
+// since off-plan exercise import (activity-sync.ts) rides along on each sync.
 export const OBSERVED_TYPES = ['StepCount', 'ActiveEnergyBurned', 'HeartRate'] as const;
 
 export type AutoSyncTrigger = 'foreground' | 'background-fetch' | 'healthkit-observer';

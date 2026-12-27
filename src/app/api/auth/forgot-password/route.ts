@@ -1,29 +1,48 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
+import {
+  isPasswordResetConfigured,
+  requestPasswordReset,
+} from '@/lib/services/password-reset-service';
 
+// POST /api/auth/forgot-password { email }
+//
+// Enumeration-safe: the response depends only on whether email sending is
+// configured on this deployment, never on whether the account exists or how
+// it signs in. When Resend is not configured the response says so plainly
+// instead of claiming a code was sent (the old stub did exactly that).
 export async function POST(request: NextRequest) {
   try {
-    const { email } = await request.json();
-
-    if (!email) {
-      return NextResponse.json({ error: 'Email is required' }, { status: 400 });
+    const body = await request.json().catch(() => null);
+    const email = typeof body?.email === 'string' ? body.email.trim() : '';
+    if (!email || !email.includes('@')) {
+      return NextResponse.json({ error: 'Enter a valid email address.' }, { status: 400 });
     }
 
-    // Check if user exists (don't reveal whether they do)
-    const user = await prisma.user.findUnique({ where: { email } });
-
-    if (user) {
-      // In production, send a password reset email here using a service like
-      // Resend, SendGrid, or AWS SES. For now, log the intent.
-      console.log(`[auth] Password reset requested for ${email}`);
-
-      // TODO: Generate a reset token, store it in the database with an expiry,
-      // and email a link like: /reset-password?token=...
+    if (!isPasswordResetConfigured()) {
+      return NextResponse.json({
+        configured: false,
+        delivery: 'unavailable',
+        message:
+          "Password reset isn't available yet. If you signed up with Google or Apple, " +
+          'use that button to sign in. Otherwise contact support@fittrackpro.app.',
+      });
     }
 
-    // Always return success to prevent email enumeration
+    const ip =
+      request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+      request.headers.get('x-real-ip');
+    const outcome = await requestPasswordReset(email, { ip });
+    if (outcome !== 'sent') {
+      // Server-side only; the client answer below is identical either way.
+      console.log(`[auth] password reset not sent (${outcome})`);
+    }
+
     return NextResponse.json({
-      message: 'If an account with that email exists, a reset link has been sent.',
+      configured: true,
+      delivery: 'email_code',
+      message:
+        'If an account with that email exists and uses a password, a 6-digit ' +
+        'reset code has been sent. It expires in 1 hour.',
     });
   } catch (e) {
     console.error('[auth] forgot-password error:', e);

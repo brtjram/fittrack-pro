@@ -5,10 +5,11 @@ import { ChevronLeft, Heart, Info } from 'lucide-react-native';
 import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
 import { NumberBubble, SegmentedControl, AppliedBanner } from '../components/ui';
+import { FinishSetupScreen, ProfileLoadErrorScreen } from '../components/FinishSetupPrompt';
 import * as api from '../services/api';
 import { getHealthKitStatus, getLatestBodyMetrics, requestHealthKitPermissions, setHealthKitEnabled } from '../services/healthkit';
-import type { UserProfile, ActivityLevel, WeightEntry } from '@fittrack/core';
-import { formatWeight, formatHeight, resolveCurrentWeight } from '@fittrack/core';
+import type { ProfilePresence, UserProfile, ActivityLevel, WeightEntry } from '@fittrack/core';
+import { canUpdateExistingProfile, formatWeight, formatHeight, resolveCurrentWeight } from '@fittrack/core';
 
 function HealthSyncedHint({ colors }: { colors: any }) {
   return (
@@ -32,6 +33,7 @@ export function MeasurementsScreen({ navigation }: { navigation: any }) {
   const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [presence, setPresence] = useState<ProfilePresence>('unknown');
   const [latestWeighIn, setLatestWeighIn] = useState<WeightEntry | null>(null);
   const [applied, setApplied] = useState(false);
   const [healthBodyFat, setHealthBodyFat] = useState<number | null>(null);
@@ -42,24 +44,28 @@ export function MeasurementsScreen({ navigation }: { navigation: any }) {
   const [periodDateDraft, setPeriodDateDraft] = useState('');
   const healthSyncAttempted = useRef(false);
 
-  useEffect(() => {
-    Promise.all([api.getUserProfile(), api.getWeightEntries(30)]).then(([p, weights]) => {
-      const resolved = p ?? api.DEFAULT_PROFILE;
-      setProfile(resolved);
-      setPeriodDateDraft(resolved.lastPeriodDate ?? '');
+  const load = useCallback(() => {
+    setLoading(true);
+    Promise.all([api.getUserProfileState(), api.getWeightEntries(30)]).then(([state, weights]) => {
+      setPresence(state.presence);
+      setProfile(state.profile ?? null);
+      setPeriodDateDraft(state.profile?.lastPeriodDate ?? '');
       const sorted = [...weights].sort((a, b) => b.date.localeCompare(a.date));
       setLatestWeighIn(sorted[0] ?? null);
       setLoading(false);
     });
   }, []);
+  useEffect(() => { load(); }, [load]);
 
   const apply = useCallback(async (patch: Partial<UserProfile>) => {
-    if (!profile) return;
+    if (!canUpdateExistingProfile(profile)) return;
     const next = { ...profile, ...patch };
     setProfile(next);
     setApplied(false);
     try {
-      await api.saveUserProfile({ ...next, id: profile.id });
+      // Existing profiles only: an edit (or a Health height pull) before
+      // setup must never create a fictional profile (audit finding #10).
+      await api.saveExistingProfile(profile, next);
       setApplied(true);
     } catch {
       setProfile(profile);
@@ -119,12 +125,24 @@ export function MeasurementsScreen({ navigation }: { navigation: any }) {
     }
   }, [profile, pullHealthMetrics]);
 
-  if (loading || !profile) {
+  if (loading) {
     return (
       <View style={[styles.centered, { backgroundColor: colors.canvas }]}>
         <ActivityIndicator size="large" color={colors.signal} />
       </View>
     );
+  }
+  if (presence === 'missing') {
+    return (
+      <FinishSetupScreen
+        title="Measurements"
+        body="Age, height, weight and activity are the numbers your targets are built on — setup asks for them. Finish setup first, then edit them here."
+        onBack={() => navigation.goBack()}
+      />
+    );
+  }
+  if (!profile) {
+    return <ProfileLoadErrorScreen title="Measurements" onBack={() => navigation.goBack()} onRetry={load} />;
   }
 
   const weightUnit = profile.weightUnit ?? 'lb';

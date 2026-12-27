@@ -38,6 +38,8 @@ model User {
   avatar                  Avatar?
   mcpReadToken            McpReadToken?
   feedback                Feedback[]
+  passwordResetTokens     PasswordResetToken[]
+  activityLogs            ActivityLog[]
 }
 
 model Account {
@@ -420,4 +422,49 @@ model Feedback {
 
   @@index([userId, createdAt])
   @@index([createdAt])
+}
+
+// Password-reset codes (audit finding #2). Only the SHA-256 hash of
+// "<userId>:<6-digit code>" is stored; the code itself is emailed once and
+// never persisted. Rows are kept after use/invalidation (usedAt set) so the
+// per-hour issue cap can count them; a new request invalidates siblings.
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String
+  expiresAt DateTime
+  usedAt    DateTime?
+  attempts  Int       @default(0)
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([tokenHash])
+}
+
+// Exercise done outside the plan (a swim instead of a run), logged by hand
+// or imported from Apple Health workouts. Its own table, not a
+// WorkoutSession: no exercises/split, and it must never carry calories —
+// the deficit graph already counts the day's active energy, which includes
+// this workout. Credit/dedupe rules in packages/core off-plan-activity.ts.
+model ActivityLog {
+  id          String   @id @default(cuid())
+  userId      String
+  date        String // YYYY-MM-DD, the user's local day
+  type        String // swim | run | cycle | row | hike | walk | yoga | sports | strength | other
+  durationMin Int
+  distanceKm  Float?
+  intensity   String? // easy | moderate | hard
+  source      String   @default("manual") // manual | healthkit
+  startedAt   String? // ISO, when known; tells two sessions from one logged twice
+  externalId  String? // stable Apple Health id, so re-sync imports nothing twice
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, externalId])
+  @@index([userId, date])
 }

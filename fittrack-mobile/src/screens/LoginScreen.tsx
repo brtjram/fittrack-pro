@@ -11,7 +11,7 @@ import { useTheme } from '../theme/useTheme';
 import { Fonts } from '../theme/fonts';
 import { PillButton } from '../components/ui';
 import { LogoMark } from '../components/Logo';
-import { registerUser } from '../services/api';
+import { registerUser, requestPasswordReset, resetPassword } from '../services/api';
 import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
 import {
@@ -22,11 +22,13 @@ import { track } from '../services/analytics';
 
 WebBrowser.maybeCompleteAuthSession();
 
-const API_BASE = __DEV__
-  ? 'http://localhost:3000'
-  : (process.env.EXPO_PUBLIC_API_URL ?? 'https://myfittrack.pro');
+// Canonical legal pages on the production domain (the /privacy and /terms
+// routes; static copies live at /privacy-policy.html and
+// /terms-of-service.html).
+export const PRIVACY_URL = 'https://myfittrack.pro/privacy';
+export const TERMS_URL = 'https://myfittrack.pro/terms';
 
-type Step = 'email' | 'password';
+type Step = 'email' | 'password' | 'reset' | 'reset-unavailable';
 
 export function LoginScreen() {
   const { login, loginWithToken } = useAuth();
@@ -37,6 +39,9 @@ export function LoginScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
   const [googleLoading, setGoogleLoading] = useState(false);
   const [appleLoading, setAppleLoading] = useState(false);
   const [error, setError] = useState('');
@@ -148,6 +153,49 @@ export function LoginScreen() {
     }
   };
 
+  // Forgot password: ask the server to email a 6-digit code, then collect it
+  // here in the app. If the server has no email provider configured yet it
+  // says so (configured: false) and we show that honestly instead of
+  // pretending a code is on its way.
+  const handleForgot = async () => {
+    setError('');
+    setNotice('');
+    setLoading(true);
+    try {
+      const result = await requestPasswordReset(email.trim());
+      if (result.configured) {
+        setResetCode('');
+        setNewPassword('');
+        setStep('reset');
+      } else {
+        setStep('reset-unavailable');
+      }
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Could not request a reset code. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResetPassword = async () => {
+    if (newPassword.length < 8) { setError('Password must be at least 8 characters.'); return; }
+    setError('');
+    setLoading(true);
+    try {
+      await resetPassword(email.trim(), resetCode.trim(), newPassword);
+      setPassword('');
+      setResetCode('');
+      setNewPassword('');
+      setMode('signin');
+      setStep('password');
+      setNotice('Password updated. Sign in with your new password.');
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Could not reset your password. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <KeyboardAvoidingView
       style={{ flex: 1, backgroundColor: colors.canvas }}
@@ -168,6 +216,11 @@ export function LoginScreen() {
           {!!error && (
             <View style={[styles.banner, { backgroundColor: 'rgba(228,87,76,0.12)' }]}>
               <Text style={{ color: colors.danger, fontSize: 13, fontFamily: Fonts.sans }}>{error}</Text>
+            </View>
+          )}
+          {!!notice && (
+            <View style={[styles.banner, { backgroundColor: 'rgba(201,232,74,0.14)' }]}>
+              <Text style={{ color: colors.ink, fontSize: 13, fontFamily: Fonts.sans }}>{notice}</Text>
             </View>
           )}
 
@@ -222,6 +275,89 @@ export function LoginScreen() {
               <View style={{ height: 10 }} />
               <PillButton label="Continue with email" colors={colors} onPress={continueWithEmail} />
             </>
+          ) : step === 'reset-unavailable' ? (
+            <>
+              <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 16, color: colors.ink, marginBottom: 8 }}>
+                Password reset isn't available yet
+              </Text>
+              <Text style={{ fontFamily: Fonts.sans, fontSize: 13.5, lineHeight: 20, color: colors.mutedForeground, marginBottom: 16 }}>
+                We can't email reset codes yet, so nothing has been sent. If you signed up
+                with Google or Apple, go back and use that button to sign in. Otherwise,
+                contact support and we'll help you back in.
+              </Text>
+              <PillButton
+                label="Contact support"
+                colors={colors}
+                onPress={() => Linking.openURL('mailto:support@fittrackpro.app?subject=Password%20reset%20help')}
+              />
+              <TouchableOpacity
+                onPress={() => { setStep('password'); setError(''); }}
+                style={{ marginTop: 16, alignSelf: 'center' }}
+              >
+                <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 12.5, color: colors.signal }}>
+                  Back to sign in
+                </Text>
+              </TouchableOpacity>
+            </>
+          ) : step === 'reset' ? (
+            <>
+              <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 16, color: colors.ink, marginBottom: 8 }}>
+                Enter your reset code
+              </Text>
+              <Text style={{ fontFamily: Fonts.sans, fontSize: 13.5, lineHeight: 20, color: colors.mutedForeground, marginBottom: 16 }}>
+                If {email} has a password account, a 6-digit code is on its way and
+                expires in 1 hour. Signed up with Google or Apple instead? No code will
+                arrive — go back and use that button.
+              </Text>
+              <View style={[styles.inputWrap, { backgroundColor: colors.surface, borderColor: colors.hairline, marginBottom: 12 }]}>
+                <Text style={[styles.inputLabel, { color: colors.mutedForeground }]}>6-DIGIT CODE</Text>
+                <TextInput
+                  style={{ fontFamily: Fonts.sans, fontSize: 18, letterSpacing: 4, color: colors.ink }}
+                  value={resetCode}
+                  onChangeText={(t) => setResetCode(t.replace(/[^0-9]/g, '').slice(0, 6))}
+                  placeholder="123456"
+                  placeholderTextColor={colors.mutedForeground}
+                  keyboardType="number-pad"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                />
+              </View>
+              <View style={[styles.inputWrap, { backgroundColor: colors.surface, borderColor: colors.hairline }]}>
+                <Text style={[styles.inputLabel, { color: colors.mutedForeground }]}>NEW PASSWORD</Text>
+                <TextInput
+                  style={{ fontFamily: Fonts.sans, fontSize: 15, color: colors.ink }}
+                  value={newPassword}
+                  onChangeText={setNewPassword}
+                  placeholder="Min 8 characters"
+                  placeholderTextColor={colors.mutedForeground}
+                  secureTextEntry
+                  autoComplete="new-password"
+                  onSubmitEditing={handleResetPassword}
+                  returnKeyType="done"
+                />
+              </View>
+              <View style={{ height: 16 }} />
+              <PillButton
+                label={loading ? 'Updating…' : 'Set new password'}
+                colors={colors}
+                onPress={handleResetPassword}
+                disabled={loading || resetCode.length !== 6 || !newPassword}
+                icon={loading ? <ActivityIndicator color={colors.signalForeground} /> : undefined}
+              />
+              <TouchableOpacity onPress={handleForgot} disabled={loading} style={{ marginTop: 16, alignSelf: 'center' }}>
+                <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 12.5, color: colors.mutedForeground }}>
+                  Didn't get it? <Text style={{ color: colors.signal, fontFamily: Fonts.sansSemiBold }}>Send a new code</Text>
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => { setStep('password'); setError(''); }}
+                style={{ marginTop: 12, alignSelf: 'center' }}
+              >
+                <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 12.5, color: colors.signal }}>
+                  Back to sign in
+                </Text>
+              </TouchableOpacity>
+            </>
           ) : (
             <>
               <TouchableOpacity onPress={() => { setStep('email'); setError(''); }} style={{ marginBottom: 16 }}>
@@ -246,8 +382,10 @@ export function LoginScreen() {
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                   <Text style={[styles.inputLabel, { color: colors.mutedForeground }]}>PASSWORD</Text>
                   {mode === 'signin' && (
-                    <TouchableOpacity onPress={() => Linking.openURL(`${API_BASE}/login`)}>
-                      <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 11, color: colors.signal }}>Forgot?</Text>
+                    <TouchableOpacity onPress={handleForgot} disabled={loading}>
+                      <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 11, color: colors.signal }}>
+                        {loading ? 'Sending…' : 'Forgot?'}
+                      </Text>
                     </TouchableOpacity>
                   )}
                 </View>
@@ -289,8 +427,14 @@ export function LoginScreen() {
 
           <Text style={{ fontFamily: Fonts.sans, fontSize: 11.5, lineHeight: 17, color: colors.mutedForeground, textAlign: 'center', marginTop: 26 }}>
             By continuing you agree to the{' '}
-            <Text style={{ color: colors.ink, textDecorationLine: 'underline' }}>Terms</Text> and{' '}
-            <Text style={{ color: colors.ink, textDecorationLine: 'underline' }}>Privacy Policy</Text>.
+            <Text
+              style={{ color: colors.ink, textDecorationLine: 'underline' }}
+              onPress={() => Linking.openURL(TERMS_URL)}
+            >Terms</Text> and{' '}
+            <Text
+              style={{ color: colors.ink, textDecorationLine: 'underline' }}
+              onPress={() => Linking.openURL(PRIVACY_URL)}
+            >Privacy Policy</Text>.
           </Text>
         </View>
       </ScrollView>

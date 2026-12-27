@@ -32,16 +32,19 @@ const VALID = {
   app_opened: {}, screen_viewed: { screen: 'WorkoutSession' }, coach_entry_tapped: { source: 'tab' }, coach_message_sent: { source: 'typed' }, coach_plan_applied: {},
   coach_suggestion_tapped: { suggestion: 'plan_two_weeks' }, coach_new_conversation: {}, food_logged: { method: 'barcode', meal: 'lunch' },
   food_moved: { from_meal: 'breakfast', to_meal: 'lunch', scope: 'meal', item_count: 3 },
-  workout_completed: {}, workout_rescheduled: { kind: 'swap' }, weigh_in_logged: {}, healthkit_sync: { result: 'success', sample_count: 7 },
+  workout_completed: {}, workout_rescheduled: { kind: 'swap' },
+  activity_logged: { type: 'swim', source: 'manual', off_plan: true }, weigh_in_logged: {}, healthkit_sync: { result: 'success', sample_count: 7 },
   healthkit_backfill: { result: 'failure', entry_count: 0 }, avatar_updated: { action: 'removed' }, adaptive_plan_applied: {},
   analytics_opt_out_changed: { opted_out: false }, login_started: { method: 'google' },
   login_completed: { method: 'apple', is_new_user: true }, login_failed: { method: 'email', reason: 'invalid_credentials' },
   onboarding_started: {}, onboarding_step: { step: 'stats' },
   onboarding_completed: {}, onboarding_skipped: { at_step: 'goal' },
+  setup_prompt_shown: { source: 'today' }, setup_prompt_tapped: { source: 'settings' },
   survey_shown: { survey_id: 'coach_discoverability' },
   survey_answered: { survey_id: 'coach_discoverability', answer: 'yes' },
   survey_dismissed: { survey_id: 'coach_discoverability' },
   feedback_submitted: { category: 'bug', source: 'shake', has_screenshot: true },
+  account_deleted: {},
   coach_tool_outcome: { tool: 'schedule_workout_plan', result: 'success', added_count: 5, replaced_count: 3, kept_count: 0 },
 };
 
@@ -453,11 +456,13 @@ describe(`analytics: app wiring (static) [${TARGET}]`, () => {
     ['food_logged (AI, barcode, manual)', 'src/screens/AIFoodReviewScreen.tsx', /await Promise\.all\([\s\S]*?\}\)\)\);[\s\S]{0,120}track\('food_logged', \{ method: allManual \? 'manual' : fromBarcode \? 'barcode' : 'ai', meal \}\)/],
     ['workout_completed', 'src/screens/WorkoutSessionScreen.tsx', /await api\.saveWorkout\(finished\);\s+if \(!session\.completed\) track\('workout_completed'\)/],
     ['workout_rescheduled', 'src/screens/WorkoutsScreen.tsx', /await api\.rescheduleWorkout\([^;]*;\s+if \(mode !== 'unchanged'\) track\('workout_rescheduled', \{ kind: mode \}\)/],
+    ['activity_logged (manual)', 'src/screens/LogActivityScreen.tsx', /const logged = await api\.logActivity\(result\.value\);\s+if \(!logged\.duplicate\) \{\s+track\('activity_logged', activityAnalyticsProps\(logged\.activity, logged\.offPlan\)\)/],
+    ['activity_logged (healthkit import)', 'src/services/activity-sync.ts', /const \{ created \} = await api\.importActivityLogs\(activities\);[\s\S]*track\('activity_logged', activityAnalyticsProps\(result\.activity, result\.offPlan\)\)/],
     ['weigh_in_logged', 'src/screens/WeighInScreen.tsx', /await api\.addWeightEntry\([^;]*;\s+track\('weigh_in_logged'\)/],
     ['healthkit_sync', 'src/screens/AppleHealthScreen.tsx', /track\('healthkit_sync', \{ result: result\.errors > 0 \? 'failure' : 'success', sample_count: result\.synced \}\)[\s\S]*if \(!tracked\) track\('healthkit_sync', \{ result: 'failure' \}\)/],
     ['healthkit_backfill', 'src/screens/AppleHealthScreen.tsx', /await backfillFoodToHealth\(\);\s+track\('healthkit_backfill', \{ result: 'success', entry_count: count \}\)[\s\S]*track\('healthkit_backfill', \{ result: 'failure' \}\)/],
     ['avatar_updated', 'src/components/AvatarEditor.tsx', /await upload\([^;]*;\s+track\('avatar_updated', \{ action: 'set' \}\)[\s\S]*await remove\(\);\s+track\('avatar_updated', \{ action: 'removed' \}\)/],
-    ['adaptive_plan_applied', 'src/screens/SettingsScreen.tsx', /await api\.saveUserProfile\(updated\);\s+track\('adaptive_plan_applied'\)/],
+    ['adaptive_plan_applied', 'src/screens/SettingsScreen.tsx', /await api\.saveExistingProfile\(p, updated\);\s+track\('adaptive_plan_applied'\)/],
   ]) {
     it(event, () => assert.match(read(file), pattern));
   }

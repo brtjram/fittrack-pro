@@ -86,7 +86,7 @@ describe('entry points + analytics', () => {
   it('every entry navigates to the root-stack Coach page and tracks its source', () => {
     // No tab entry any more; 'tab' survives only in the analytics enum.
     assert.doesNotMatch(nav, /source: 'tab'/);
-    assert.match(dashboard, /source: 'today_card' \}\); navigation\.getParent\(\)\?\.navigate\('Coach'\)/);
+    assert.match(dashboard, /source: 'today_card' \}\);\s+navigation\.getParent\(\)\?\.navigate\('Coach'\)/);
     assert.match(dashboard, /source: 'bubble' \}\); navigation\.getParent\(\)\?\.navigate\('Coach'\)/);
     assert.match(nutrition, /source: 'bubble' \}\); navigation\.getParent\(\)\?\.navigate\('Coach'\)/);
     // Workouts sits inside the Train stack: parent is the tab bar, its

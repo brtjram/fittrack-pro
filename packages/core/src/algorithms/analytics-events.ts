@@ -33,6 +33,15 @@ export interface AppAnalyticsEvents {
   food_moved: { from_meal: AnalyticsMeal; to_meal: AnalyticsMeal; scope: 'item' | 'meal'; item_count: number };
   workout_completed: NoProps;
   workout_rescheduled: { kind: 'move' | 'swap' | 'stack' };
+  // Off-plan exercise logged by hand or newly imported from Apple Health.
+  // Type/source/flag only — never duration, distance or intensity.
+  // Keep the type list in sync with ACTIVITY_TYPES in off-plan-activity.ts
+  // (duplicated so this file stays import-free; the off-plan evals check).
+  activity_logged: {
+    type: 'swim' | 'run' | 'cycle' | 'row' | 'hike' | 'walk' | 'yoga' | 'sports' | 'strength' | 'other';
+    source: 'manual' | 'healthkit';
+    off_plan: boolean;
+  };
   weigh_in_logged: NoProps;
   healthkit_sync: { result: Outcome; sample_count?: number };
   healthkit_backfill: { result: Outcome; entry_count?: number };
@@ -50,6 +59,11 @@ export interface AppAnalyticsEvents {
   onboarding_step: { step: OnboardingStepName };
   onboarding_completed: NoProps;
   onboarding_skipped: { at_step: OnboardingStepName };
+  // The persistent "Finish setup" prompt shown until a profile exists
+  // (skipped onboarding). Source only — keep in sync with
+  // SETUP_PROMPT_SOURCES in setup-state.ts.
+  setup_prompt_shown: { source: 'today' | 'settings' | 'food' | 'train' | 'profile' };
+  setup_prompt_tapped: { source: 'today' | 'settings' | 'food' | 'train' | 'profile' };
   survey_shown: { survey_id: 'coach_discoverability' };
   survey_answered: { survey_id: 'coach_discoverability'; answer: 'yes' | 'no' };
   survey_dismissed: { survey_id: 'coach_discoverability' };
@@ -63,6 +77,9 @@ export interface ServerAnalyticsEvents {
     source: 'profile' | 'shake' | 'survey';
     has_screenshot: boolean;
   };
+  // Sent by the server just before the account row is deleted. No properties:
+  // nothing about the person survives in the event.
+  account_deleted: NoProps;
   coach_tool_outcome: {
     tool: CoachTool; result: Outcome;
     added_count?: number; replaced_count?: number; kept_count?: number;
@@ -104,6 +121,11 @@ export const ANALYTICS_EVENTS: Checks = {
   },
   workout_completed: {},
   workout_rescheduled: { kind: oneOf('move', 'swap', 'stack') },
+  activity_logged: {
+    type: oneOf('swim', 'run', 'cycle', 'row', 'hike', 'walk', 'yoga', 'sports', 'strength', 'other'),
+    source: oneOf('manual', 'healthkit'),
+    off_plan: isBoolean,
+  },
   weigh_in_logged: {},
   healthkit_sync: { result: outcome, sample_count: isCount },
   healthkit_backfill: { result: outcome, entry_count: isCount },
@@ -121,6 +143,8 @@ export const ANALYTICS_EVENTS: Checks = {
   onboarding_skipped: {
     at_step: oneOf('welcome', 'goal', 'stats', 'training', 'nutrition', 'plan', 'permissions', 'done'),
   },
+  setup_prompt_shown: { source: oneOf('today', 'settings', 'food', 'train', 'profile') },
+  setup_prompt_tapped: { source: oneOf('today', 'settings', 'food', 'train', 'profile') },
   survey_shown: { survey_id: oneOf('coach_discoverability') },
   survey_answered: { survey_id: oneOf('coach_discoverability'), answer: oneOf('yes', 'no') },
   survey_dismissed: { survey_id: oneOf('coach_discoverability') },
@@ -129,6 +153,7 @@ export const ANALYTICS_EVENTS: Checks = {
     source: oneOf('profile', 'shake', 'survey'),
     has_screenshot: isBoolean,
   },
+  account_deleted: {},
   coach_tool_outcome: {
     tool: oneOf(
       'save_coaching_instructions', 'schedule_workout_plan', 'set_nutrition_targets',

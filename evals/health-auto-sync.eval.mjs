@@ -31,6 +31,7 @@ const native = {
   getSleepSamples: answer('sleep', () => []),
   getLatestWeight: (_o, cb) => cb(null, phone.weight),
   getLatestBodyFatPercentage: (_o, cb) => cb(null, null),
+  getSamples: answer('workouts', () => phone.workouts ?? []),
 };
 globalThis.require = () => native;
 
@@ -60,7 +61,11 @@ const api = {
 const RESULT = { NoData: 1, NewData: 2, Failed: 3 };
 
 const reactNative = { Platform, NativeEventEmitter, NativeModules: { AppleHealthKit: native } };
-const healthkit = await loadApp('fittrack-mobile/src/services/healthkit.ts', { 'react-native': reactNative, './auth-storage': storage });
+const healthkit = await loadApp('fittrack-mobile/src/services/healthkit.ts', {
+  'react-native': reactNative, './auth-storage': storage,
+  // Workout-type mapping is covered by off-plan-workouts.eval.mjs.
+  '@fittrack/core': { mapHealthKitActivity: () => 'other' },
+});
 const service = await loadApp('fittrack-mobile/src/services/health-auto-sync.ts', {
   'expo-background-fetch': {
     BackgroundFetchResult: RESULT,
@@ -73,6 +78,7 @@ const service = await loadApp('fittrack-mobile/src/services/health-auto-sync.ts'
   './api': api,
   './analytics': { track: (...args) => { phone.events.push(args); } },
   './healthkit': { ...healthkit },
+  './activity-sync': { importHealthKitActivities: async (list) => { phone.importedActivities = list; } },
   './health-auto-sync-logic': { ...logic },
 });
 const tasksDefinedOnImport = [...tasks.keys()];
@@ -91,6 +97,7 @@ function reset() {
     fetchStatus: 3, brokenObserver: null,
     store: new Map([['healthkit_enabled', 'true'], ['token', 't'], ['user', JSON.stringify({ id: 'user-1' })]]),
     reads: [], saved: [], weighIns: [], events: [], registered: new Map(), observed: [], active: 0, maxActive: 0,
+    workouts: [], importedActivities: null,
   });
 }
 

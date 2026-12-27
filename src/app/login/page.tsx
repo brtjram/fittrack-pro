@@ -36,7 +36,12 @@ function LoginContent() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
-  const [resetSent, setResetSent] = useState(false);
+  // 'request' -> ask for a code; 'code' -> enter code + new password;
+  // 'unavailable' -> server has no email provider configured yet.
+  const [resetStep, setResetStep] = useState<'request' | 'code' | 'unavailable'>('request');
+  const [resetCode, setResetCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState(
     urlError === 'OAuthAccountNotLinked'
       ? 'This email is already registered with a different sign-in method.'
@@ -109,12 +114,42 @@ function LoginContent() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email }),
       });
-      if (res.ok) {
-        setResetSent(true);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || 'Failed to request a reset code.');
+      } else if (data.configured === false) {
+        // No email provider configured: nothing was sent, say so honestly.
+        setResetStep('unavailable');
       } else {
-        const data = await res.json();
-        setError(data.error || 'Failed to send reset email.');
+        setResetStep('code');
       }
+    } catch {
+      setError('Something went wrong. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      const res = await fetch('/api/auth/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, code: resetCode, newPassword }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || 'Could not reset your password.');
+        return;
+      }
+      setPassword('');
+      setResetCode('');
+      setNewPassword('');
+      setNotice('Password updated. Sign in with your new password.');
+      switchView('signin');
     } catch {
       setError('Something went wrong. Please try again.');
     } finally {
@@ -131,7 +166,7 @@ function LoginContent() {
   const switchView = (v: View) => {
     setView(v);
     setError('');
-    setResetSent(false);
+    setResetStep('request');
   };
 
   return (
@@ -162,7 +197,9 @@ function LoginContent() {
 
               <h2 className="mb-2 text-lg font-bold">Reset your password</h2>
               <p className="mb-6 text-sm text-muted-foreground">
-                Enter your email and we&apos;ll send you a link to reset your password.
+                {resetStep === 'code'
+                  ? 'Enter the 6-digit code from your email and choose a new password. The code expires in 1 hour.'
+                  : "Enter your email and we'll send you a 6-digit code to reset your password."}
               </p>
 
               {error && (
@@ -171,10 +208,57 @@ function LoginContent() {
                 </div>
               )}
 
-              {resetSent ? (
-                <div className="rounded-lg border border-success/30 bg-success/5 px-4 py-4 text-sm text-success">
-                  If an account with that email exists, a password reset link has been sent. Check your inbox.
+              {resetStep === 'unavailable' ? (
+                <div className="rounded-lg border border-border bg-card px-4 py-4 text-sm text-muted-foreground">
+                  Password reset isn&apos;t available yet, so nothing has been sent. If you
+                  signed up with Google, use that button to sign in. Otherwise contact{' '}
+                  <a href="mailto:support@fittrackpro.app" className="font-medium text-primary hover:underline">
+                    support@fittrackpro.app
+                  </a>{' '}
+                  and we&apos;ll help you back in.
                 </div>
+              ) : resetStep === 'code' ? (
+                <form onSubmit={handleResetPassword} className="space-y-4">
+                  <p className="text-sm text-muted-foreground">
+                    If an account with that email exists and uses a password, a code is on
+                    its way. Signed up with Google instead? No code will arrive — go back
+                    and use that button.
+                  </p>
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium">6-digit code</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={resetCode}
+                      onChange={(e) => setResetCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
+                      placeholder="123456"
+                      required
+                      className="w-full rounded-xl border border-border bg-card px-4 py-3 text-sm tracking-[0.3em] outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium">New password</label>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      minLength={8}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Min 8 characters"
+                      required
+                      className="w-full rounded-xl border border-border bg-card px-4 py-3 text-sm outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={loading || resetCode.length !== 6}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary py-3 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
+                  >
+                    {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Set new password'}
+                  </button>
+                </form>
               ) : (
                 <form onSubmit={handleForgotPassword} className="space-y-4">
                   <div>
@@ -197,7 +281,7 @@ function LoginContent() {
                     disabled={loading}
                     className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary py-3 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
                   >
-                    {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Send Reset Link'}
+                    {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Send reset code'}
                   </button>
                 </form>
               )}
@@ -229,6 +313,12 @@ function LoginContent() {
                 <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">or</span>
                 <div className="h-px flex-1 bg-border" />
               </div>
+
+              {notice && (
+                <div className="mb-4 rounded-lg border border-success/30 bg-success/5 px-4 py-3 text-sm text-success">
+                  {notice}
+                </div>
+              )}
 
               {/* Error message */}
               {error && (

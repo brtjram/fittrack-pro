@@ -1,7 +1,8 @@
 import { prisma } from '@/lib/prisma';
 import { generateNextWorkout, type CoachingNotes } from '@/lib/algorithms/workout-generator';
 import {
-  addDays, hasProgress, isCardio, planCardio, planLiftingDays, recheckReplacement, scheduleWindow,
+  addDays, hasProgress, isCardio, isMarathonGoal, marathonWeekLayout, planCardio, planLiftingDays,
+  recheckReplacement, resolveTrainingOffsets, scheduleWindow,
   type CardioSessionInput, type ScheduleOptions, type SessionRef,
 } from '@/lib/algorithms/schedule-plan';
 import { getWorkoutPlan } from '@/lib/data/workout-templates';
@@ -27,6 +28,16 @@ const SPLIT_DAY_OFFSETS: Record<string, number[]> = {
 /** The weekday offsets (0=Sun..6=Sat) a given split trains on, for callers that need to find free days to add cardio around it. */
 export function getSplitOffsets(split: string): number[] {
   return SPLIT_DAY_OFFSETS[split] ?? [1, 3, 5];
+}
+
+/**
+ * The days this user actually trains: the weekdays they picked (onboarding
+ * or Split & schedule), exactly — a 2-day user gets 2 sessions a week, not
+ * the split's fixed 3. Split offsets are only the fallback for profiles
+ * with no picked days.
+ */
+export function getTrainingOffsets(profileRow: { trainingDays?: string | null; preferredSplit: string }): number[] {
+  return resolveTrainingOffsets(profileRow.trainingDays, getSplitOffsets(profileRow.preferredSplit));
 }
 
 /**
@@ -99,15 +110,29 @@ export async function scheduleWorkouts(
 
   const { start, end } = scheduleWindow(today, weeks);
   const existing = await sessionsBetween(userId, start, end);
-  const { dates, replaceable, kept } = planLiftingDays({
-    today, weeks, offsets: getSplitOffsets(split), existing, replaceIncomplete,
-  });
 
+  // History first: the lighter-week gate and marathon run lengths both
+  // depend on what the user has actually completed. The take is generous
+  // because planned-but-unstarted sessions in the window sit in the same
+  // list; replaceable ones are excluded from the counts below.
   const rawRecent = await prisma.workoutSession.findMany({
     // Sessions planned beyond this window aren't history.
     where: { userId, date: { lt: addDays(end, 1) } },
     orderBy: { date: 'desc' },
-    take: 30 + replaceable.length,
+    take: 60,
+  });
+  const completedHistory = rawRecent.filter((s) => s.completed && s.date.slice(0, 10) <= today);
+  const completedSessionCount = completedHistory.length;
+  const completedRuns = completedHistory.filter((s) => isCardio(s)).length;
+
+  // Marathon (ai_coach + a stated marathon goal) splits the picked training
+  // days between strength and running; everyone else lifts on all of them.
+  const trainingOffsets = getTrainingOffsets(profileRow);
+  const marathon = isMarathonGoal(profileRow.goal, profileRow.aiCoachGoal)
+    ? marathonWeekLayout(trainingOffsets, profileRow.experienceLevel, completedRuns)
+    : null;
+  const { dates, replaceable, kept } = planLiftingDays({
+    today, weeks, offsets: marathon ? marathon.liftingOffsets : trainingOffsets, existing, replaceIncomplete,
   });
 
   const userProfile = toCalcUserProfile(profileRow);
@@ -131,7 +156,7 @@ export async function scheduleWorkouts(
   const unchanged: typeof existing = [];
   const toCreate: WorkoutSession[] = [];
   for (const date of dates) {
-    const generated = generateNextWorkout(userProfile, runningSessions, coachingNotes, replaceIncomplete ? date : undefined);
+    const generated = generateNextWorkout(userProfile, runningSessions, coachingNotes, replaceIncomplete ? date : undefined, { completedSessionCount });
     generated.date = date;
 
     // Marked completed for chaining only: generateNextWorkout reads the last
@@ -150,7 +175,7 @@ export async function scheduleWorkouts(
   }
 
   const replaced = replaceable.filter((s) => !unchanged.includes(s));
-  const createdRows = toCreate.map((s) => ({
+  const createdRows: Prisma.WorkoutSessionUncheckedCreateInput[] = toCreate.map((s) => ({
     userId,
     sessionId: s.sessionId,
     date: s.date,
@@ -160,16 +185,52 @@ export async function scheduleWorkouts(
     completed: false,
     weekNumber: s.weekNumber,
     isDeload: s.isDeload,
+    notes: s.notes,
   }));
 
-  const { created, survivors } = await saveSchedule(userId, replaced.map((s) => s.id), createdRows);
+  // Marathon runs ride along in the same save, so a week is never half
+  // lifting and half runs. planCardio gives them the same rules as coach
+  // cardio: an identical planned run is left alone, a changed one replaces
+  // the unstarted run that day, a started/finished one is never touched.
+  // In fill-gaps mode a run only lands on a completely free day.
+  let runReplace: typeof existing = [];
+  let runUnchanged: typeof existing = [];
+  if (marathon) {
+    const requests = Array.from({ length: weeks }, (_, week) =>
+      marathon.runs.map((run) => ({ ...run, dayOffset: run.dayOffset + week * 7 }))).flat();
+    const planned = planCardio({
+      today, weeks, requests, existing, onlyFreeDays: !replaceIncomplete,
+    });
+    runReplace = planned.replace;
+    runUnchanged = planned.unchanged;
+    for (const { date, input } of planned.create) {
+      createdRows.push({
+        userId,
+        sessionId: generateId(),
+        date,
+        name: input.name,
+        splitDay: 'cardio',
+        exercises: '[]',
+        duration: input.durationMinutes,
+        completed: false,
+        weekNumber: getWeekNumber(parseDateOnly(date)),
+        isDeload: false,
+        notes: input.notes,
+      });
+    }
+  }
+
+  const allReplaced = [...replaced, ...runReplace];
+  const { created, survivors } = await saveSchedule(userId, allReplaced.map((s) => s.id), createdRows);
   const survivorIds = new Set(survivors.map((s) => s.id));
+  const replacedIds = new Set(allReplaced.map((s) => s.id));
 
   return {
     created,
-    replaced: replaced.filter((s) => !survivorIds.has(s.id)),
-    unchanged,
-    kept: [...kept, ...survivors],
+    replaced: allReplaced.filter((s) => !survivorIds.has(s.id)),
+    unchanged: [...unchanged, ...runUnchanged],
+    // Runs replaced or left unchanged are reported there, not also as kept.
+    kept: [...kept.filter((s) => !replacedIds.has(s.id) && !runUnchanged.includes(s)), ...survivors],
   };
 }
 
@@ -190,7 +251,7 @@ export async function scheduleUpcomingWeek(
 
 /**
  * Adds standalone cardio/movement sessions on top of the split (e.g. extra
- * NEAT, zone-2 cardio the AI coach decides a goal needs). See planCardio() for
+ * easy cardio the AI coach decides a goal needs). See planCardio() for
  * the rules. No new exercise-type machinery needed: these are just
  * WorkoutSession rows with no strength exercises, so they show up in
  * history/dashboard like any other logged session.

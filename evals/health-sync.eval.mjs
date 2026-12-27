@@ -33,6 +33,8 @@ globalThis.require = (name) => {
 const healthkit = await loadApp('fittrack-mobile/src/services/healthkit.ts', {
   'react-native': { Platform: { OS: 'ios' } },
   './auth-storage': { saveValue: async () => {}, getValue: async () => null, removeValue: async () => {} },
+  // Workout-type mapping is covered by off-plan-workouts.eval.mjs.
+  '@fittrack/core': { mapHealthKitActivity: () => 'other' },
 });
 const utils = await loadApp('packages/core/src/utils.ts');
 const macros = await loadApp('packages/core/src/algorithms/macro-calculator.ts', { '../utils': { ...utils } });

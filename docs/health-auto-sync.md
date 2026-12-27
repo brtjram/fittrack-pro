@@ -34,6 +34,11 @@ observes workouts instead.
   as with "Sync now".
 - **Weigh-ins** are sent once each, so a weight corrected in the app isn't undone
   by the next sync. "Sync now" always sends the latest one.
+- **Workouts** other apps recorded (e.g. a Garmin swim) are imported as activity
+  logs on every sync, so off-plan exercise counts toward the week. The server
+  dedupes against hand-logged activities and earlier imports; a denied Workout
+  permission just imports nothing. Existing users get the new permission prompt
+  on their next "Sync now".
 - It never asks for Health permission. A newly added data type needs one "Sync now".
 
 ## iOS limits

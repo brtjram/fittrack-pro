@@ -9,5 +9,8 @@ module.exports = {
   moduleNameMapper: {
     '^@fittrack/core$': '<rootDir>/../packages/core/src/index.ts',
     '^@fittrack/core/(.*)$': '<rootDir>/../packages/core/src/$1',
+    // Core files live outside the mobile root, so Jest can't walk up to
+    // this node_modules for Babel's runtime helpers when transforming them.
+    '^@babel/runtime/(.*)$': '<rootDir>/node_modules/@babel/runtime/$1',
   },
 };

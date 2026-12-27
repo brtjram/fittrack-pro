@@ -1,5 +1,5 @@
-import React, { useRef, useEffect, useState } from 'react';
-import { StatusBar, ActivityIndicator, View } from 'react-native';
+import React, { useRef, useEffect, useState, useCallback } from 'react';
+import { StatusBar, ActivityIndicator, View, Alert } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useFonts } from 'expo-font';
@@ -16,8 +16,9 @@ import { LoginScreen } from './src/screens/LoginScreen';
 import { OnboardingScreen } from './src/screens/OnboardingScreen';
 import { loadOnboardingState, saveOnboardingState } from './src/services/onboarding';
 import { fetchProfilePresence } from './src/services/api';
-import { DEFAULT_ONBOARDING_DRAFT, decideOnboarding } from '@fittrack/core';
-import type { OnboardingState } from '@fittrack/core';
+import { DEFAULT_ONBOARDING_DRAFT, decideOnboarding, resumeStateForSetup } from '@fittrack/core';
+import type { OnboardingState, SetupPromptSource } from '@fittrack/core';
+import { FinishSetupContext } from './src/hooks/useFinishSetup';
 import { FontAssets, Fonts } from './src/theme/fonts';
 import { identify, resetAnalytics, track } from './src/services/analytics';
 import { startHealthAutoSync } from './src/services/health-auto-sync';
@@ -37,11 +38,47 @@ function AppContent() {
   // guided flow instead of landing in the app to find Profile themselves.
   // Existing users (profile present, or completed/skipped on this phone) go
   // straight in; a failed profile check defers to the next launch rather
-  // than blocking anyone. See decideOnboarding in @fittrack/core.
+  // than blocking anyone. See decideOnboarding in @fittrack/core. Skipping
+  // is no longer a trap: until a profile exists, Today/Food/Train/Settings
+  // show a persistent "Finish setup" prompt that re-enters this flow via
+  // requestFinishSetup below.
   const [gate, setGate] = useState<'checking' | 'onboarding' | 'app'>('checking');
   const [onboardingState, setOnboardingState] = useState<OnboardingState | null>(null);
   const [openCoachAfter, setOpenCoachAfter] = useState(false);
+  // Bumped to remount the app when a finish-setup tap finds the profile
+  // already exists (finished on another device): the prompt that was
+  // tapped is stale, and a fresh mount reloads every screen without it.
+  const [appEpoch, setAppEpoch] = useState(0);
   const gateCheckedFor = useRef<string | null>(null);
+
+  // "Finish setup" re-entry (audit finding #1): skipping onboarding used
+  // to be permanent — no prompt anywhere led back. Screens ask through
+  // FinishSetupContext; here we re-check presence before showing the
+  // flow, so a profile completed elsewhere is never overwritten by a
+  // stale local draft, and a failed check asks the user to retry rather
+  // than guessing. The saved draft resumes where it was left.
+  const requestFinishSetup = useCallback(async (source: SetupPromptSource) => {
+    track('setup_prompt_tapped', { source });
+    if (!userId) return;
+    const presence = await fetchProfilePresence();
+    if (presence === 'exists') {
+      void saveOnboardingState(userId, {
+        status: 'completed', step: 'done', draft: DEFAULT_ONBOARDING_DRAFT,
+      });
+      setAppEpoch((n) => n + 1);
+      return;
+    }
+    if (presence === 'unknown') {
+      Alert.alert(
+        'Couldn’t check your setup',
+        'Check your connection and tap Finish setup again.',
+      );
+      return;
+    }
+    const local = await loadOnboardingState(userId);
+    setOnboardingState(resumeStateForSetup(local));
+    setGate('onboarding');
+  }, [userId]);
 
   useEffect(() => {
     if (!userId) {
@@ -160,7 +197,9 @@ function AppContent() {
           onSkipped={() => setGate('app')}
         />
       ) : (
-        <AppNavigator />
+        <FinishSetupContext.Provider value={requestFinishSetup}>
+          <AppNavigator key={appEpoch} />
+        </FinishSetupContext.Provider>
       )}
       {user && gate === 'app' ? <FeedbackPrompts userId={userId} screen={currentScreen} navigationRef={navigationRef} /> : null}
     </NavigationContainer>

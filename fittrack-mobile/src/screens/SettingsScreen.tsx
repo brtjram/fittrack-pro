@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Alert, Linking, ActivityIndicator, Platform, StyleSheet, Switch } from 'react-native';
+import { View, Text, TextInput, ScrollView, TouchableOpacity, Alert, Linking, ActivityIndicator, Platform, StyleSheet, Switch } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Pencil, User, Target, Dumbbell, Ruler, Heart, Bell, Flame, Download,
-  ExternalLink, LogOut, ChevronLeft, Sparkles, Bot, ChartColumn, MessageSquare, Vibrate,
+  ExternalLink, LogOut, ChevronLeft, Sparkles, Bot, ChartColumn, MessageSquare, Vibrate, Trash2,
 } from 'lucide-react-native';
 import Constants from 'expo-constants';
 import { useTheme } from '../theme/useTheme';
@@ -13,13 +13,14 @@ import { Fonts } from '../theme/fonts';
 import { Avatar } from '../components/Avatar';
 import { SectionLabel, ListGroup, ListRow } from '../components/ui';
 import * as api from '../services/api';
-import { isAnalyticsOptedOut, setAnalyticsOptedOut, track } from '../services/analytics';
+import { useFinishSetup } from '../hooks/useFinishSetup';
+import { analyticsHeaders, isAnalyticsOptedOut, setAnalyticsOptedOut, track } from '../services/analytics';
 import { isShakeFeedbackEnabled, setShakeFeedbackEnabled } from '../services/feedback';
 import { getHealthKitStatus } from '../services/healthkit';
 import { calculateMacroTargets } from '@fittrack/core/src/algorithms/macro-calculator';
 import { applyAdaptiveAdjustment, calculateAdaptiveAdjustment, plannedPace } from '@fittrack/core';
-import { resolveCurrentWeight, roundTo, toDateString, weeklyRate } from '@fittrack/core';
-import type { UserProfile, WeightEntry } from '@fittrack/core';
+import { resolveCurrentWeight, roundTo, shouldShowSetupPrompt, toDateString, weeklyRate } from '@fittrack/core';
+import type { ProfilePresence, UserProfile, WeightEntry } from '@fittrack/core';
 import type { TransformationChallenge } from '../services/api';
 
 const SPLIT_LABEL: Record<string, string> = {
@@ -54,14 +55,19 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
   const insets = useSafeAreaInsets();
   const { user, logout } = useAuth();
   const { refresh: refreshAvatar } = useAvatar();
+  const finishSetup = useFinishSetup();
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<UserProfile | undefined>();
+  const [profilePresence, setProfilePresence] = useState<ProfilePresence>('unknown');
   const [weights, setWeights] = useState<WeightEntry[]>([]);
   const [healthStatus, setHealthStatus] = useState<{ enabled: boolean; lastSync: string | null }>({ enabled: false, lastSync: null });
   const [challenge, setChallenge] = useState<TransformationChallenge | null>(null);
   const [applying, setApplying] = useState(false);
   const [shareUsage, setShareUsage] = useState<boolean | null>(null); // null: loading
   const [shakeFeedback, setShakeFeedback] = useState<boolean | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -69,12 +75,15 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
       // (every simulator, or a device that hasn't granted access) shouldn't
       // blank out profile/challenge data that loaded just fine.
       const [p, weights, hk, ch] = await Promise.allSettled([
-        api.getUserProfile(),
+        api.getUserProfileState(),
         api.getWeightEntries(30),
         getHealthKitStatus(),
         api.getTransformationChallenge(),
       ]);
-      if (p.status === 'fulfilled') setProfile(p.value);
+      if (p.status === 'fulfilled') {
+        setProfile(p.value.profile);
+        setProfilePresence(p.value.presence);
+      }
       if (hk.status === 'fulfilled') setHealthStatus({ enabled: hk.value.enabled, lastSync: hk.value.lastSync });
       if (ch.status === 'fulfilled') setChallenge(ch.value);
       if (weights.status === 'fulfilled') setWeights(weights.value);
@@ -90,6 +99,16 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
     const unsub = navigation.addListener('focus', () => { load(); refreshAvatar(); });
     return unsub;
   }, [navigation, load, refreshAvatar]);
+
+  const needsSetup = shouldShowSetupPrompt(profilePresence);
+  // The finish-setup row below is a prompt like the Today/Food cards;
+  // count it once per mount (focus reloads re-set the same presence).
+  const setupShown = React.useRef(false);
+  useEffect(() => {
+    if (!needsSetup || setupShown.current) return;
+    setupShown.current = true;
+    track('setup_prompt_shown', { source: 'settings' });
+  }, [needsSetup]);
 
   // Recomputed from fresh data so a stale screen or second tap can't apply a
   // change twice or overwrite a plan that was edited elsewhere.
@@ -107,7 +126,7 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
         return;
       }
       const updated = { ...p, nutritionTargetOverride: applyAdaptiveAdjustment(p, fresh, today) };
-      await api.saveUserProfile(updated);
+      await api.saveExistingProfile(p, updated);
       track('adaptive_plan_applied');
       setProfile(updated);
       setWeights(w);
@@ -128,6 +147,36 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
         ? 'Usage analytics are still off. Please try again.'
         : 'Usage analytics are off for now, but may turn back on when the app restarts. Please try again.');
     }
+  };
+
+  // Account deletion is irreversible and removes everything server-side, so
+  // it takes typing DELETE plus a final confirmation. On success, signing
+  // out locally drops the token/user and returns to the login screen.
+  const handleDeleteAccount = () => {
+    Alert.alert(
+      'Delete your account?',
+      'This permanently deletes your account and all your data — profile, workouts, food logs, weigh-ins, photos and coach history. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete forever',
+          style: 'destructive',
+          onPress: async () => {
+            setDeleting(true);
+            try {
+              await api.deleteAccount(await analyticsHeaders());
+              await logout();
+            } catch (err) {
+              setDeleting(false);
+              Alert.alert(
+                'Could not delete your account',
+                err instanceof Error ? err.message : 'Please try again.',
+              );
+            }
+          },
+        },
+      ],
+    );
   };
 
   const handleLogout = () => {
@@ -155,7 +204,9 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
   const suggestion = profile ? calculateAdaptiveAdjustment(profile, weights, toDateString()) : null;
   const planSentence = profile
     ? `Goal: ${goalLabel(profile, currentWeight ?? profile.currentWeightLbs).toLowerCase()}${pace !== null ? ` at a planned ${pace} lb a week` : ''}, ${SPLIT_LABEL[profile.preferredSplit]?.toLowerCase() ?? ''}.`
-    : 'Complete your profile to get a plan.';
+    : needsSetup
+      ? 'Finish setup to get your targets and first week.'
+      : 'Your plan will appear here once your profile loads.';
 
   const lastSyncFormatted = healthStatus.lastSync
     ? new Date(healthStatus.lastSync).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
@@ -190,13 +241,29 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
         </TouchableOpacity>
       </View>
 
+      {/* Skipped setup: the way back in, in Settings as well as Today. */}
+      {needsSetup && (
+        <ListGroup colors={colors} style={{ marginHorizontal: 16, marginTop: 24 }}>
+          <ListRow
+            colors={colors}
+            icon={<Sparkles size={17} color={colors.signal} />}
+            title="Finish setup"
+            subtitle="Set your targets and first week"
+            isLast
+            onPress={() => finishSetup('settings')}
+          />
+        </ListGroup>
+      )}
+
       {/* Plan summary */}
       <View style={[styles.planCard, { backgroundColor: colors.surface }]}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
           <SectionLabel colors={colors}>Your plan right now</SectionLabel>
-          <TouchableOpacity onPress={() => navigation.navigate('GoalPace')}>
-            <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 11, color: colors.signal }}>Change</Text>
-          </TouchableOpacity>
+          {!needsSetup && (
+            <TouchableOpacity onPress={() => navigation.navigate('GoalPace')}>
+              <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 11, color: colors.signal }}>Change</Text>
+            </TouchableOpacity>
+          )}
         </View>
         <Text style={{ fontFamily: Fonts.serif, fontSize: 18, lineHeight: 25, color: colors.ink }}>{planSentence}</Text>
         {profile && (
@@ -253,7 +320,7 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
           onPress={() => navigation.navigate('CoachMode')}
         />
         <ListRow colors={colors} icon={<Ruler size={17} color={colors.mutedStrong} />} title="Units"
-          detail={`${profile?.weightUnit ?? 'lb'} · ${profile?.heightUnit ?? 'cm'}`} isLast
+          detail={profile ? `${profile.weightUnit ?? 'lb'} · ${profile.heightUnit ?? 'cm'}` : undefined} isLast
           onPress={() => navigation.navigate('Units')} />
       </ListGroup>
 
@@ -313,10 +380,10 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
           )} />
         <ListRow colors={colors} title="Privacy policy" chevron={false}
           right={<ExternalLink size={15} color={colors.mutedStrong} />}
-          onPress={() => Linking.openURL('https://your-app.vercel.app/privacy-policy.html')} />
+          onPress={() => Linking.openURL('https://myfittrack.pro/privacy')} />
         <ListRow colors={colors} title="Terms of service" chevron={false}
           right={<ExternalLink size={15} color={colors.mutedStrong} />}
-          onPress={() => Linking.openURL('https://your-app.vercel.app/terms-of-service.html')} />
+          onPress={() => Linking.openURL('https://myfittrack.pro/terms')} />
         <ListRow colors={colors} title="Contact support" chevron={false} isLast
           right={<ExternalLink size={15} color={colors.mutedStrong} />}
           onPress={() => Linking.openURL('mailto:support@fittrackpro.app')} />
@@ -326,6 +393,65 @@ export function SettingsScreen({ navigation }: { navigation: any }) {
         <LogOut size={16} color={colors.danger} />
         <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13.5, color: colors.danger }}>Sign out</Text>
       </TouchableOpacity>
+
+      {/* Delete account (App Store requirement): type-to-confirm, then a
+          final irreversible-warning alert in handleDeleteAccount. */}
+      <View style={[styles.deleteCard, { backgroundColor: colors.surface }]}>
+        {!deleteOpen ? (
+          <TouchableOpacity
+            onPress={() => setDeleteOpen(true)}
+            style={styles.deleteRow}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="Delete account"
+          >
+            <Trash2 size={16} color={colors.danger} />
+            <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13.5, color: colors.danger }}>Delete account</Text>
+          </TouchableOpacity>
+        ) : (
+          <View style={{ padding: 16 }}>
+            <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 14, color: colors.danger }}>
+              Delete your account forever?
+            </Text>
+            <Text style={{ fontFamily: Fonts.sans, fontSize: 12.5, lineHeight: 18, color: colors.mutedForeground, marginTop: 6 }}>
+              This permanently deletes your account and all your data — profile, workouts,
+              food logs, weigh-ins, photos and coach history. It cannot be undone, and
+              signing up again starts from scratch. Type DELETE to confirm.
+            </Text>
+            <TextInput
+              style={[styles.deleteInput, { borderColor: colors.hairline, color: colors.ink, backgroundColor: colors.canvas }]}
+              value={deleteConfirmText}
+              onChangeText={setDeleteConfirmText}
+              placeholder="Type DELETE"
+              placeholderTextColor={colors.mutedForeground}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              accessibilityLabel="Type DELETE to confirm account deletion"
+            />
+            <TouchableOpacity
+              onPress={handleDeleteAccount}
+              disabled={deleteConfirmText.trim() !== 'DELETE' || deleting}
+              style={[styles.deleteBtn, {
+                backgroundColor: colors.danger,
+                opacity: deleteConfirmText.trim() === 'DELETE' && !deleting ? 1 : 0.4,
+              }]}
+              accessibilityRole="button"
+              accessibilityLabel="Permanently delete my account"
+            >
+              {deleting
+                ? <ActivityIndicator size="small" color={colors.canvas} />
+                : <Text style={{ fontFamily: Fonts.sansSemiBold, fontSize: 13.5, color: colors.canvas }}>Permanently delete my account</Text>}
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => { setDeleteOpen(false); setDeleteConfirmText(''); }}
+              disabled={deleting}
+              style={{ marginTop: 12, alignSelf: 'center' }}
+            >
+              <Text style={{ fontFamily: Fonts.sansMedium, fontSize: 12.5, color: colors.mutedForeground }}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+      </View>
 
       <Text style={{ fontFamily: Fonts.sans, fontSize: 10.5, color: colors.mutedForeground, textAlign: 'center', marginTop: 18 }}>
         FitTrack Pro {Constants.expoConfig?.version ?? '1.0.0'} (build {Constants.expoConfig?.ios?.buildNumber ?? '1'})
@@ -355,4 +481,8 @@ const styles = StyleSheet.create({
   groupMargin: { marginHorizontal: 16 },
   statusDot: { width: 7, height: 7, borderRadius: 4 },
   signOutBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginHorizontal: 16, marginTop: 20, borderRadius: 14, paddingVertical: 15 },
+  deleteCard: { marginHorizontal: 16, marginTop: 12, borderRadius: 14 },
+  deleteRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 15 },
+  deleteInput: { borderWidth: 1.5, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, marginTop: 14, fontFamily: Fonts.sansSemiBold, fontSize: 14, letterSpacing: 2 },
+  deleteBtn: { alignItems: 'center', borderRadius: 12, paddingVertical: 13, marginTop: 12 },
 });

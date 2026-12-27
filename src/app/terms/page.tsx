@@ -71,6 +71,10 @@ export default function TermsPage() {
             You are responsible for maintaining the confidentiality of your login credentials and for all activity
             that occurs under your account. Notify us immediately of any unauthorised use.
           </p>
+          <p className="mt-3">
+            You may delete your account and all associated data at any time in the app under
+            Profile → Delete account. Deletion is permanent and cannot be undone.
+          </p>
         </Section>
 
         <Section title="6. Acceptable Use">

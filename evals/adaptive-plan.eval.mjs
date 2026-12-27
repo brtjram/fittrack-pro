@@ -255,10 +255,13 @@ describe(`adaptive: screens (static) [${TARGET}]`, () => {
   });
 
   it('nutrition screens show the saved target, not an unapplied suggestion', () => {
-    for (const file of ['fittrack-mobile/src/screens/NutritionScreen.tsx', 'src/app/nutrition/page.tsx']) {
-      const source = readSource(file);
-      assert.match(source, /setTargets\(calculateMacroTargets\(profile\)\)/, file);
-      assert.doesNotMatch(source, /newCalories/, file);
-    }
+    // Mobile reads through macroTargetsOrNull (the same calculateMacroTargets
+    // math, null when no profile exists yet — audit finding #1); web direct.
+    const mobile = readSource('fittrack-mobile/src/screens/NutritionScreen.tsx');
+    assert.match(mobile, /setTargets\(macroTargetsOrNull\(profileState\.profile\)\)/);
+    assert.doesNotMatch(mobile, /newCalories/);
+    const web = readSource('src/app/nutrition/page.tsx');
+    assert.match(web, /setTargets\(calculateMacroTargets\(profile\)\)/);
+    assert.doesNotMatch(web, /newCalories/);
   });
 });

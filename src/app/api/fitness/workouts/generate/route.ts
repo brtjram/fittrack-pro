@@ -3,6 +3,7 @@ import { getAuthUserId } from '@/lib/api-auth';
 import { prisma } from '@/lib/prisma';
 import { generateNextWorkout, type CoachingNotes } from '@/lib/algorithms/workout-generator';
 import { parseExercises, toDateString } from '@/lib/utils';
+import { toCalcUserProfile } from '@/lib/services/fitness-profile-adapter';
 import type { WorkoutSession } from '@/types';
 
 export async function POST() {
@@ -36,20 +37,9 @@ export async function POST() {
     exercises: parseExercises(s.exercises),
   })) as unknown as WorkoutSession[];
 
-  const userProfile = {
-    name: profile.name,
-    age: profile.age,
-    gender: profile.gender as 'male' | 'female',
-    heightCm: profile.heightCm,
-    currentWeightLbs: profile.currentWeightLbs,
-    targetWeightLbs: profile.targetWeightLbs,
-    activityLevel: profile.activityLevel as import('@/types').ActivityLevel,
-    goal: profile.goal as import('@/types').Goal,
-    experienceLevel: profile.experienceLevel as import('@/types').ExperienceLevel,
-    preferredSplit: profile.preferredSplit as import('@/types').WorkoutSplit,
-    createdAt: profile.createdAt.toISOString(),
-    updatedAt: profile.updatedAt.toISOString(),
-  };
+  // The adapter carries equipment/trainingDays/aiCoachGoal through, so a
+  // dumbbells-only user generating a single workout gets dumbbell movements.
+  const userProfile = toCalcUserProfile(profile);
 
   let coachingNotes: CoachingNotes | undefined;
   if (profile.coachingNotes) {
@@ -70,6 +60,7 @@ export async function POST() {
       completed: false,
       weekNumber: generated.weekNumber,
       isDeload: generated.isDeload,
+      notes: generated.notes,
     },
   });
 

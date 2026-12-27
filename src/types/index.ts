@@ -24,6 +24,7 @@ export interface UserProfile {
   weekStartsOn?: WeekStart;
   trainingDays?: string;
   sessionLengthMin?: number;
+  equipment?: EquipmentAccess | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -37,6 +38,9 @@ export type ActivityLevel = 'sedentary' | 'light' | 'moderate' | 'active' | 'ver
 export type Goal = 'fat_loss' | 'muscle_gain' | 'recomp' | 'maintain' | 'ai_coach' | 'challenge';
 export type ExperienceLevel = 'beginner' | 'intermediate' | 'advanced';
 export type WorkoutSplit = 'ppl' | 'upper_lower' | 'full_body' | 'bro_split';
+// What the user has access to train with (asked in onboarding). Distinct
+// from Equipment below, which is what a single exercise needs.
+export type EquipmentAccess = 'full_gym' | 'dumbbells' | 'bodyweight' | 'minimal';
 
 // ==================== Workout Models ====================
 export type MuscleGroup =
