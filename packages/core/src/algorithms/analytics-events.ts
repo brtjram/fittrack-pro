@@ -13,7 +13,7 @@ export type AnalyticsSuggestion =
   | 'change_split' | 'adjust_pace' | 'explain_numbers';
 export type CoachTool =
   | 'save_coaching_instructions' | 'schedule_workout_plan' | 'set_nutrition_targets'
-  | 'set_ai_coach_goal' | 'remember_insight';
+  | 'set_ai_coach_goal' | 'remember_insight' | 'adjust_workout_schedule';
 type Outcome = 'success' | 'failure';
 export type OnboardingStepName =
   | 'welcome' | 'goal' | 'stats' | 'training' | 'nutrition' | 'plan' | 'permissions' | 'done';
@@ -82,7 +82,7 @@ export interface ServerAnalyticsEvents {
   account_deleted: NoProps;
   coach_tool_outcome: {
     tool: CoachTool; result: Outcome;
-    added_count?: number; replaced_count?: number; kept_count?: number;
+    added_count?: number; replaced_count?: number; kept_count?: number; moved_count?: number;
   };
 }
 
@@ -157,9 +157,9 @@ export const ANALYTICS_EVENTS: Checks = {
   coach_tool_outcome: {
     tool: oneOf(
       'save_coaching_instructions', 'schedule_workout_plan', 'set_nutrition_targets',
-      'set_ai_coach_goal', 'remember_insight',
+      'set_ai_coach_goal', 'remember_insight', 'adjust_workout_schedule',
     ),
-    result: outcome, added_count: isCount, replaced_count: isCount, kept_count: isCount,
+    result: outcome, added_count: isCount, replaced_count: isCount, kept_count: isCount, moved_count: isCount,
   },
 };
 

@@ -70,6 +70,7 @@ const aiQuery = (run) => async (args) => {
 const prismaModule = {
   prisma: {
     fitnessProfile: { findUnique: async () => profile },
+    workoutSession: { findMany: async () => upcoming.sessions },
     transformationChallenge: { findUnique: async () => null },
     coachChatMessage: {
       findMany: query(({ where }) => threadDb.rows
@@ -121,6 +122,9 @@ export const analytics = { capture: async () => {} };
 // Recent off-plan exercise context; evals set `context` to the formatted
 // block (see formatOffPlanForCoach) or leave it null for none.
 export const offPlan = { context: null };
+// Upcoming scheduled workouts + metrics block; evals set these or leave empty.
+export const upcoming = { sessions: [] };
+export const metrics = { context: null };
 
 export const aiUsage = await optional('src/lib/algorithms/ai-usage.ts');
 export const aiUsageService = await optional('src/lib/services/ai-usage-service.ts', {
@@ -139,6 +143,9 @@ export const route = await loadApp('src/app/api/chat/route.ts', {
   '@/lib/services/coach-thread-service': threadService,
   '@/lib/services/analytics-server': { captureServerEvent: (...args) => analytics.capture(...args) },
   '@/lib/services/activity-log-service': { getOffPlanCoachContext: async () => offPlan.context },
+  '@/lib/services/coach-metrics-context': { getCoachMetricsContext: async () => metrics.context },
+  '@/lib/services/workout-plan-service': { getUserToday: async () => '2026-12-30' },
+  '@/lib/algorithms/schedule-plan': schedulePlan,
   '@/lib/algorithms/ai-usage': aiUsage,
   '@/lib/services/ai-usage-service': aiUsageService,
   '@fittrack/core': analyticsEvents,
@@ -157,6 +164,10 @@ export const route = await loadApp('src/app/api/chat/route.ts', {
       profile: { ...current, nutritionTargetOverride: JSON.stringify(input) },
       resultText: `Targets set to ${input.calories} kcal.`,
     }),
+    adjustWorkoutScheduleAction: async (_userId, current, input) => {
+      if (!scenario.adjusted) throw new Error('Unexpected call to adjustWorkoutScheduleAction');
+      return { profile: current, ...scenario.adjusted, input };
+    },
     setAiCoachGoalAction: unexpected('setAiCoachGoalAction'),
     rememberInsightAction: unexpected('rememberInsightAction'),
   },

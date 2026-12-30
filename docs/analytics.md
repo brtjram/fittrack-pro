@@ -42,7 +42,7 @@ its own over HTTP. Both use the same rules, in
 | `survey_dismissed` | `survey_id` | A survey card was dismissed without answering |
 | `feedback_submitted` (server) | `category`: bug, idea, other; `source`: profile, shake, survey; `has_screenshot` | Feedback was saved by `/api/feedback`. Never the message or screenshot |
 | `account_deleted` (server) | none | `DELETE /api/account` was authorized, just before the account and all its data are deleted. No properties, so nothing about the person is kept in the event |
-| `coach_tool_outcome` (server) | `tool`, `result`, `added_count`, `replaced_count`, `kept_count` (workouts) | The coach ran a tool in `/api/chat`. Counts are only for `schedule_workout_plan` |
+| `coach_tool_outcome` (server) | `tool`, `result`, `added_count`, `replaced_count`, `kept_count`, `moved_count` (workouts) | The coach ran a tool in `/api/chat`. Counts are only for `schedule_workout_plan` / `adjust_workout_schedule` |
 
 `food_logged` methods: `ai` is a photo or description, `search` includes tapping
 a recent food, and `manual` is a save where every item was added by hand on the

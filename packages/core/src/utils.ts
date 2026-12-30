@@ -1,3 +1,10 @@
+// Date-only strings ("YYYY-MM-DD") parse as UTC midnight with `new Date`,
+// rolling back a day behind UTC. Parse the parts into local time instead.
+export function parseDateOnly(dateStr: string): Date {
+  const [year, month, day] = dateStr.split('T')[0].split('-').map(Number);
+  return new Date(year, month - 1, day);
+}
+
 export function formatDate(date: string | Date): string {
   const d = typeof date === 'string' ? new Date(date) : date;
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });

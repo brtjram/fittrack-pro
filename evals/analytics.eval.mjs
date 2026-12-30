@@ -45,7 +45,7 @@ const VALID = {
   survey_dismissed: { survey_id: 'coach_discoverability' },
   feedback_submitted: { category: 'bug', source: 'shake', has_screenshot: true },
   account_deleted: {},
-  coach_tool_outcome: { tool: 'schedule_workout_plan', result: 'success', added_count: 5, replaced_count: 3, kept_count: 0 },
+  coach_tool_outcome: { tool: 'adjust_workout_schedule', result: 'success', added_count: 5, replaced_count: 3, kept_count: 0, moved_count: 2 },
 };
 
 describe(`analytics: what may be sent [${TARGET}]`, () => {

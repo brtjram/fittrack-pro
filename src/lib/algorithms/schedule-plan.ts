@@ -19,6 +19,7 @@ export interface ExistingSession {
   name: string;
   splitDay: string;
   completed: boolean;
+  isDeload?: boolean;
   exercises: unknown; // JSON string, as stored
   duration?: number | null;
   notes?: string | null;
@@ -316,4 +317,87 @@ export function marathonWeekLayout(
     liftingOffsets: liftingOffsets.sort((a, b) => a - b),
     runs: runs.sort((a, b) => a.dayOffset - b.dayOffset),
   };
+}
+
+// ------------------------------------------------------- shift / pause plan
+
+/** Longest a coach schedule shift may push workouts out, in days. */
+export const SCHEDULE_SHIFT_MAX_DAYS = 21;
+
+export interface ScheduleShiftMove<T extends ExistingSession> {
+  session: T;
+  from: string;
+  to: string;
+}
+
+export interface ScheduleShiftPlan<T extends ExistingSession> {
+  /** Days every moved session shifts by (0 when nothing moves). */
+  deltaDays: number;
+  moves: Array<ScheduleShiftMove<T>>;
+  /** Completed, started, or past sessions in the window: never moved. */
+  kept: T[];
+  /** Why nothing moves, when moves is empty; null otherwise. */
+  reason: string | null;
+}
+
+const daysBetween = (from: string, to: string) =>
+  Math.round((Date.parse(day({ date: to })) - Date.parse(day({ date: from }))) / DAY_MS);
+
+/**
+ * Moving the whole upcoming plan out — flu, travel, a busy stretch — without
+ * regenerating it. Every session from today on that hasn't been started
+ * shifts by the same number of days, so spacing and order survive; completed,
+ * started and past sessions never move. `pauseUntil` ("no workouts before
+ * this date") shifts so the earliest upcoming session lands on that date.
+ * A shifted lift that would land on a kept lift (or cardio on kept cardio of
+ * the same name) bumps a day at a time until the day is free, so two lifts
+ * never stack.
+ */
+export function planScheduleShift<T extends ExistingSession>({ today, existing, shiftDays, pauseUntil }: {
+  today: string;
+  existing: T[];
+  shiftDays?: number;
+  pauseUntil?: string;
+}): ScheduleShiftPlan<T> {
+  const upcoming = existing.filter((s) => day(s) >= today);
+  const kept = upcoming.filter(hasProgress);
+  const movable = upcoming.filter((s) => !hasProgress(s))
+    .sort((a, b) => day(a).localeCompare(day(b)));
+
+  if (movable.length === 0) {
+    return { deltaDays: 0, moves: [], kept, reason: 'There are no upcoming unstarted workouts to move.' };
+  }
+
+  let delta: number;
+  if (pauseUntil !== undefined) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(pauseUntil) || Number.isNaN(Date.parse(pauseUntil))) {
+      return { deltaDays: 0, moves: [], kept, reason: `"${pauseUntil}" is not a valid date to pause until.` };
+    }
+    delta = daysBetween(day(movable[0]), pauseUntil);
+    if (delta <= 0) {
+      return { deltaDays: 0, moves: [], kept, reason: `The next workout is already on or after ${pauseUntil}, so nothing needed moving.` };
+    }
+  } else {
+    delta = Math.round(shiftDays ?? 0);
+    if (!Number.isFinite(delta) || delta <= 0) {
+      return { deltaDays: 0, moves: [], kept, reason: 'No shift was requested, so nothing was moved.' };
+    }
+  }
+  if (delta > SCHEDULE_SHIFT_MAX_DAYS) {
+    return {
+      deltaDays: 0, moves: [], kept,
+      reason: `That would push workouts out by ${delta} days; the most I can shift a plan at once is ${SCHEDULE_SHIFT_MAX_DAYS} days. Ask for a shorter shift, or a fresh plan for when you're back.`,
+    };
+  }
+
+  const occupied = new Set(kept.map((s) => `${day(s)}|${isCardio(s) ? `cardio:${s.name.trim().toLowerCase()}` : 'lift'}`));
+  const moves: Array<ScheduleShiftMove<T>> = [];
+  for (const session of movable) {
+    const key = (date: string) => `${date}|${isCardio(session) ? `cardio:${session.name.trim().toLowerCase()}` : 'lift'}`;
+    let to = addDays(day(session), delta);
+    while (occupied.has(key(to))) to = addDays(to, 1);
+    occupied.add(key(to));
+    moves.push({ session, from: session.date, to });
+  }
+  return { deltaDays: delta, moves, kept, reason: null };
 }

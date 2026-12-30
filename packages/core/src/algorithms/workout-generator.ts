@@ -6,8 +6,8 @@ import type {
 } from '../types';
 import { getWorkoutPlan, getNextWorkoutTemplate } from '../data/workout-templates';
 import { exercises as exerciseCatalog, getExerciseById } from '../data/exercises';
-import { shouldDeload, applyDeload, calculateProgression } from './progressive-overload';
-import { generateId, getWeekNumber, toDateString } from '../utils';
+import { DELOAD_EVERY_N_WEEKS, applyDeload, calculateProgression } from './progressive-overload';
+import { generateId, getWeekNumber, parseDateOnly, toDateString } from '../utils';
 
 // ------------------------------------------------------------- equipment
 //
@@ -139,17 +139,85 @@ function resolveTemplateSlots(
 
 // ---------------------------------------------------------------- deload
 //
-// A lighter week every fourth week only makes sense once there is training
-// to recover from. With fewer than 3 completed sessions there is nothing to
-// deload from, so a new user's first week is a normal week whatever the
-// calendar says. When it does apply it is labelled in plain language.
+// A lighter week every fourth *training* week — counted from training
+// actually done, not the calendar. Three completed hard weeks since the
+// last lighter week make the next training week lighter; a missed week
+// (flu, travel, life) adds nothing, so the lighter week slides with the
+// plan instead of landing on a fixed calendar week. A long layoff (3+
+// empty weeks) is recovery already, so the count starts over rather than
+// greeting the return week with a deload. With fewer than 3 completed
+// sessions there is nothing to deload from, so a new user's first week is
+// a normal week. When it does apply it is labelled in plain language.
 
 export const DELOAD_MIN_COMPLETED_SESSIONS = 3;
 export const LIGHTER_WEEK_NOTE =
   'Lighter week: easier weights and fewer sets on purpose, so your body can recover and come back stronger next week.';
 
-export function isLighterWeek(weekNumber: number, completedSessionCount: number): boolean {
-  return shouldDeload(weekNumber) && completedSessionCount >= DELOAD_MIN_COMPLETED_SESSIONS;
+/** Hard training weeks between lighter weeks (every 4th training week). */
+export const HARD_WEEKS_BEFORE_LIGHTER = DELOAD_EVERY_N_WEEKS - 1;
+/** Empty weeks allowed inside a block before the cadence resets. */
+const DELOAD_MAX_EMPTY_WEEKS = 2;
+
+export interface DeloadHistorySession {
+  date?: string;
+  completed: boolean;
+  isDeload?: boolean;
+  splitDay?: string;
+}
+
+const DAY_MS = 86_400_000;
+/** Sunday (YYYY-MM-DD) starting the Sun–Sat week containing `date`. */
+function weekStartOf(date: string): string {
+  const ms = Date.parse(date.slice(0, 10));
+  return new Date(ms - new Date(ms).getUTCDay() * DAY_MS).toISOString().slice(0, 10);
+}
+const weeksBetween = (fromWeek: string, toWeek: string) =>
+  Math.round((Date.parse(toWeek) - Date.parse(fromWeek)) / (7 * DAY_MS));
+
+/**
+ * Is the week containing `targetDate` a lighter week, given the training
+ * actually completed before it? `history` is completed sessions; callers
+ * projecting a multi-week plan may also pass already-planned sessions
+ * marked completed, so a lighter week is projected into the plan and then
+ * moves with it if the plan shifts. Planned-but-missed sessions must NOT
+ * be passed as completed — that is what makes a missed week slide the
+ * lighter week instead of consuming it.
+ */
+export function isLighterWeekForDate(
+  targetDate: string,
+  history: DeloadHistorySession[],
+  completedSessionCount?: number,
+): boolean {
+  const completed = history.filter((s) => s.completed && s.date);
+  // Projected planned sessions in `history` count toward the gate too, so a
+  // multi-week plan can project its lighter week; the distinct-week count
+  // below still keeps a new user's first weeks normal.
+  if (Math.max(completedSessionCount ?? 0, completed.length) < DELOAD_MIN_COMPLETED_SESSIONS) return false;
+  const targetWeek = weekStartOf(targetDate);
+  // Lifting only: cardio doesn't drive the strength deload cadence.
+  const lifting = completed.filter((s) => s.splitDay !== 'cardio');
+  // Never switch mid-week: if this week already has completed lifting,
+  // the rest of the week matches it.
+  const thisWeek = lifting.filter((s) => weekStartOf(s.date!) === targetWeek);
+  if (thisWeek.length > 0) return thisWeek.some((s) => s.isDeload);
+
+  const byWeek = new Map<string, boolean>(); // week start -> was a lighter week
+  for (const s of lifting) {
+    const week = weekStartOf(s.date!);
+    if (week >= targetWeek) continue;
+    byWeek.set(week, (byWeek.get(week) ?? false) || !!s.isDeload);
+  }
+  let hardWeeks = 0;
+  let prevWeek: string | null = null;
+  for (const [week, wasLighter] of [...byWeek.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    if (prevWeek && weeksBetween(prevWeek, week) > DELOAD_MAX_EMPTY_WEEKS + 1) hardWeeks = 0;
+    hardWeeks = wasLighter ? 0 : hardWeeks + 1;
+    prevWeek = week;
+  }
+  if (!prevWeek) return false;
+  // Back after a long layoff: that was the recovery, start a fresh block.
+  if (weeksBetween(prevWeek, targetWeek) > DELOAD_MAX_EMPTY_WEEKS + 1) return false;
+  return hardWeeks >= HARD_WEEKS_BEFORE_LIGHTER;
 }
 
 function buildExercises(
@@ -228,7 +296,13 @@ function buildExercises(
 export function generateNextWorkout(
   profile: UserProfile,
   recentSessions: WorkoutSession[],
-  options?: { completedSessionCount?: number },
+  options?: {
+    completedSessionCount?: number;
+    /** The day it's for (YYYY-MM-DD); decides the lighter-week cadence. Defaults to today. */
+    date?: string;
+    /** History the lighter-week cadence counts. Defaults to recentSessions. */
+    deloadHistory?: DeloadHistorySession[];
+  },
 ): WorkoutSession {
   const plan = getWorkoutPlan(profile.preferredSplit);
   if (!plan) {
@@ -242,11 +316,11 @@ export function generateNextWorkout(
     throw new Error('No workout template available');
   }
 
-  const today = new Date();
+  const today = options?.date ? parseDateOnly(options.date) : new Date();
   const weekNumber = getWeekNumber(today);
   const completedCount = options?.completedSessionCount
     ?? recentSessions.filter((s) => s.completed).length;
-  const isDeload = isLighterWeek(weekNumber, completedCount);
+  const isDeload = isLighterWeekForDate(toDateString(today), options?.deloadHistory ?? recentSessions, completedCount);
 
   const exercises = buildExercises(template, profile, recentSessions, isDeload);
 
@@ -334,7 +408,7 @@ export function generateWeekPlan(
   weekStart.setDate(today.getDate() - dayOfWeek);
 
   const weekNumber = getWeekNumber(weekStart);
-  const isDeload = isLighterWeek(weekNumber, recentSessions.filter((s) => s.completed).length);
+  const isDeload = isLighterWeekForDate(toDateString(weekStart), recentSessions);
   const sessions: WorkoutSession[] = [];
 
   // Use all templates in the plan for the week

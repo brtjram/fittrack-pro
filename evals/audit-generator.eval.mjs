@@ -245,46 +245,111 @@ describe(`audit generator: marathon includes running [${TARGET}]`, () => {
   });
 });
 
-describe(`audit generator: no lighter week without history [${TARGET}]`, () => {
-  // 2026-12-21 is in ISO week 52, a multiple of 4: the old deload trigger.
-  const DELOAD_WEEK_MONDAY = '2026-12-21';
-  const history = (n) => Array.from({ length: n }, (_, i) => ({
-    completed: true, splitDay: 'full-a', exercises: [], date: `2026-12-0${i + 1}`,
-  }));
+describe(`audit generator: lighter week follows training, not the calendar [${TARGET}]`, () => {
+  // Mondays: three completed hard weeks (Nov 2/9/16) make the next
+  // training week lighter, whenever it happens.
+  const hardWeek = (monday) => ({ completed: true, splitDay: 'full-a', exercises: [], date: monday, isDeload: false });
+  const lighterWeek = (monday) => ({ ...hardWeek(monday), isDeload: true });
+  const threeHardWeeks = [hardWeek('2026-11-02'), hardWeek('2026-11-09'), hardWeek('2026-11-16')];
+  const generateOn = (history, date) =>
+    generator.generateNextWorkout(calcProfile(), history, undefined, date);
 
-  it('a new user gets a normal first week even in a deload week', () => {
+  it('a new user gets a normal first week, however the calendar falls', () => {
     for (const done of [0, 1, 2]) {
-      const session = generator.generateNextWorkout(calcProfile(), history(done), undefined, DELOAD_WEEK_MONDAY);
+      const history = Array.from({ length: done }, (_, i) => hardWeek(`2026-12-0${i + 1}`));
+      const session = generateOn(history, '2026-12-21');
       assert.equal(session.isDeload, false, `${done} completed`);
       assert.doesNotMatch(session.name, /deload|lighter/i);
     }
+    // Three sessions in one week is one training week, not three.
+    const oneWeek = [hardWeek('2026-11-02'), hardWeek('2026-11-04'), hardWeek('2026-11-06')];
+    assert.equal(generateOn(oneWeek, '2026-11-09').isDeload, false);
   });
 
-  it('an experienced user gets a plainly-labelled lighter week, with an explanation', () => {
-    const session = generator.generateNextWorkout(calcProfile(), history(3), undefined, DELOAD_WEEK_MONDAY);
+  it('steady training: lighter week after three hard weeks, plainly labelled', () => {
+    assert.equal(generateOn(threeHardWeeks.slice(0, 2), '2026-11-16').isDeload, false, 'third week is still hard');
+    const session = generateOn(threeHardWeeks, '2026-11-23');
     assert.equal(session.isDeload, true);
     assert.match(session.name, /\(lighter week\)$/);
     assert.match(session.notes, /^Lighter week:/);
     assert.doesNotMatch(`${session.name} ${session.notes}`, /deload/i);
   });
 
-  it('no lighter week outside every-fourth weeks, however experienced', () => {
-    const session = generator.generateNextWorkout(calcProfile(), history(10), undefined, MONDAY);
-    assert.equal(session.isDeload, false);
+  it('missing a week slides the lighter week instead of consuming it', () => {
+    // Lighter week was due Nov 23; that week never happened (flu), so the
+    // return week Nov 30 is the lighter week — and Dec 7 if that slips too.
+    assert.equal(generateOn(threeHardWeeks, '2026-11-30').isDeload, true);
+    assert.equal(generateOn(threeHardWeeks, '2026-12-07').isDeload, true);
+    // A missed week mid-block doesn't advance the count either.
+    const withGap = [hardWeek('2026-11-02'), hardWeek('2026-11-16')];
+    assert.equal(generateOn(withGap, '2026-11-23').isDeload, false, 'only two hard weeks done');
+    assert.equal(generateOn([...withGap, hardWeek('2026-11-23')], '2026-11-30').isDeload, true);
+  });
+
+  it('after a lighter week the count restarts', () => {
+    const history = [...threeHardWeeks, lighterWeek('2026-11-23')];
+    assert.equal(generateOn(history, '2026-11-30').isDeload, false);
+    const nextBlock = [...history, hardWeek('2026-11-30'), hardWeek('2026-12-07'), hardWeek('2026-12-14')];
+    assert.equal(generateOn(nextBlock, '2026-12-21').isDeload, true);
+  });
+
+  it('a long layoff is recovery already: no lighter week on return', () => {
+    // Three hard weeks, then 3+ empty weeks — the return week starts a
+    // fresh block instead of deloading from training long past.
+    assert.equal(generateOn(threeHardWeeks, '2026-12-14').isDeload, false);
+  });
+
+  it('never switches mid-week', () => {
+    const deloadMonday = [...threeHardWeeks, lighterWeek('2026-11-23')];
+    assert.equal(generateOn(deloadMonday, '2026-11-25').isDeload, true, 'rest of lighter week stays lighter');
+    const hardMonday = [...threeHardWeeks, hardWeek('2026-11-23')];
+    assert.equal(generateOn(hardMonday, '2026-11-25').isDeload, false, 'hard week stays hard');
   });
 
   it('scheduled first week: planned sessions do not count as history', async () => {
-    const week = await service.scheduleUpcomingWeek('u', profile(), { today: DELOAD_WEEK_MONDAY });
+    const week = await service.scheduleUpcomingWeek('u', profile(), { today: '2026-12-21' });
     assert.ok(week.length > 0);
     assert.ok(week.every((s) => !s.isDeload && !/deload|lighter/i.test(s.name)));
   });
 
-  it('scheduled week with real history: lighter week applies and is stored with its note', async () => {
-    rows = [completed('a', '2026-12-07'), completed('b', '2026-12-09'), completed('c', '2026-12-11')];
-    const week = await service.scheduleUpcomingWeek('u', profile(), { today: DELOAD_WEEK_MONDAY });
-    const planned = week.filter((s) => s.date >= DELOAD_WEEK_MONDAY);
+  it('scheduled lighter week after three hard weeks, stored with its note', async () => {
+    rows = [completed('a', '2026-11-02'), completed('b', '2026-11-09'), completed('c', '2026-11-16')];
+    const week = await service.scheduleUpcomingWeek('u', profile(), { today: '2026-11-23' });
+    const planned = week.filter((s) => s.date >= '2026-11-23');
     assert.ok(planned.length > 0);
     assert.ok(planned.every((s) => s.isDeload && /lighter week/.test(s.name) && /^Lighter week:/.test(s.notes)));
+  });
+
+  it('a planned lighter week that was missed is offered again, not consumed', async () => {
+    rows = [
+      completed('a', '2026-11-02'), completed('b', '2026-11-09'), completed('c', '2026-11-16'),
+      // Planned lighter week Nov 23 that never happened (flu).
+      { ...completed('p1', '2026-11-23'), completed: false, isDeload: true, name: 'Full Body A (lighter week)' },
+      { ...completed('p2', '2026-11-25'), completed: false, isDeload: true, name: 'Full Body B (lighter week)' },
+    ];
+    const week = await service.scheduleUpcomingWeek('u', profile(), { today: '2026-11-30' });
+    const planned = week.filter((s) => s.date >= '2026-11-30');
+    assert.ok(planned.length > 0);
+    assert.ok(planned.every((s) => s.isDeload), 'return week is the lighter week');
+  });
+
+  it('multi-week plan projects the lighter week into the second week', async () => {
+    rows = [completed('a', '2026-11-02'), completed('b', '2026-11-09')];
+    const week = await service.scheduleUpcomingWeek('u', profile(), { today: '2026-11-16', weeks: 2 });
+    const first = week.filter((s) => s.date >= '2026-11-16' && s.date < '2026-11-23');
+    const second = week.filter((s) => s.date >= '2026-11-23');
+    assert.ok(first.length > 0 && first.every((s) => !s.isDeload), 'third hard week');
+    assert.ok(second.length > 0 && second.every((s) => s.isDeload), 'projected lighter week');
+  });
+
+  it('scheduling on a Sunday does not leak the old week into Mon–Sat', async () => {
+    // Sun 2026-12-27 is ISO week 52; the Mon/Wed/Fri it schedules are ISO
+    // week 53 and must carry that week number.
+    rows = [completed('a', '2026-12-07'), completed('b', '2026-12-09'), completed('c', '2026-12-11')];
+    const week = await service.scheduleUpcomingWeek('u', profile(), { today: '2026-12-27' });
+    const planned = week.filter((s) => s.date >= '2026-12-28');
+    assert.ok(planned.length > 0);
+    assert.ok(planned.every((s) => !s.isDeload && !/lighter/i.test(s.name) && s.weekNumber === 53));
   });
 });
 

@@ -9,6 +9,7 @@ import {
   formatCoachingNotes,
   saveCoachingInstructionsAction,
   scheduleWorkoutPlanAction,
+  adjustWorkoutScheduleAction,
   setNutritionTargetsAction,
   setAiCoachGoalAction,
   rememberInsightAction,
@@ -20,6 +21,9 @@ import { NarrationFilter, stripToolNarration } from '@/lib/algorithms/coach-narr
 import { clearCoachThread, getCoachThread, saveCoachExchange } from '@/lib/services/coach-thread-service';
 import { captureServerEvent } from '@/lib/services/analytics-server';
 import { getOffPlanCoachContext } from '@/lib/services/activity-log-service';
+import { getCoachMetricsContext } from '@/lib/services/coach-metrics-context';
+import { getUserToday } from '@/lib/services/workout-plan-service';
+import { addDays, hasProgress } from '@/lib/algorithms/schedule-plan';
 import { AI_MODEL, EMPTY_USAGE, mergeUsage, normalizeUsage, type AiUsageTokens } from '@/lib/algorithms/ai-usage';
 import { checkAiQuota, logAiUsage } from '@/lib/services/ai-usage-service';
 import { ANALYTICS_OPT_OUT_HEADER, type CoachTool } from '@fittrack/core';
@@ -106,6 +110,23 @@ const scheduleWorkoutPlanTool: Anthropic.Tool = {
           required: ['dayOffset', 'name'],
         },
       },
+    },
+    required: [],
+  },
+};
+
+const adjustWorkoutScheduleTool: Anthropic.Tool = {
+  name: 'adjust_workout_schedule',
+  description: "Change WHEN already-scheduled workouts happen, without generating a new plan. Use this whenever the user cannot train as scheduled and wants workouts moved: illness or flu (out for a few days), travel, a busy stretch, or moving one session to another day. shiftDays moves every upcoming unstarted workout out by that many days, keeping their spacing and order. pauseUntil (YYYY-MM-DD) means no workouts before that date — the plan shifts so the next session lands on it. moveFromDate + moveToDate moves a single workout (same swap/stack rules as the Train tab). Completed, started and past sessions never move. The result lists exactly what moved and what was kept: tell the user that. Do NOT use schedule_workout_plan for this — regenerating would put workouts back on the days they just said they cannot train.",
+  input_schema: {
+    type: 'object' as const,
+    properties: {
+      shiftDays: { type: 'number', description: 'Move all upcoming unstarted workouts out by this many days (e.g. 5 for flu). Omit when using pauseUntil or a single move.' },
+      pauseUntil: { type: 'string', description: 'YYYY-MM-DD. No workouts before this date; the next session lands on it. Use when the user names a return date ("back Monday").' },
+      moveFromDate: { type: 'string', description: 'YYYY-MM-DD of the single workout to move. Pair with moveToDate.' },
+      moveToDate: { type: 'string', description: 'YYYY-MM-DD to move that single workout to.' },
+      sessionName: { type: 'string', description: 'Which session, only when more than one sits on moveFromDate.' },
+      reason: { type: 'string', description: 'Short reason, e.g. "flu, out 4-5 days" or "travel".' },
     },
     required: [],
   },
@@ -213,11 +234,12 @@ function push(controller: ReadableStreamDefaultController<Uint8Array>, bytes: Ui
 // Static for every user and every request — sent as a cached system block
 // (see systemBlocks in handleChat). Anything per-user or per-day belongs in
 // the dynamic context block, never here, or the cache never hits.
-const COACH_SYSTEM_STATIC = `You are a knowledgeable personal trainer and nutrition coach inside FitTrack Pro. Be concise, practical, and encouraging. Answer questions about workouts, nutrition, recovery, and fitness goals.
+const COACH_SYSTEM_STATIC = `You are a knowledgeable personal trainer and nutrition coach inside FitTrack Pro. Be concise, practical, and encouraging. Answer questions about workouts, nutrition, recovery, and fitness goals. You can see their metrics and scheduled workouts (below) and you can change their plan with your tools — advise from their actual numbers (weight trend, logged nutrition, sleep, steps, recent loads) instead of generic advice, and when a change is warranted and they ask for it (or clearly agree to it), make it with a tool rather than only describing it. Never claim you cannot see their data or cannot change their schedule, targets or plan.
 
 IMPORTANT: These tools make changes that actually take effect in the app, not just in conversation. Always use them (don't just describe the change in words) when the user's request matches:
 - save_coaching_instructions: user wants workout intensity/load/exercise changes to persist for future generated workouts.
 - schedule_workout_plan: user wants their upcoming week of workouts planned, scheduled, or regenerated.
+- adjust_workout_schedule: user cannot train as scheduled and wants existing workouts moved — illness/flu, travel, a busy stretch, pausing for a few days, or moving one session to another day. You CAN change their schedule in this chat: never say you have no scheduling tool, cannot move workouts, or that they must do it themselves in the app. When they are ill or injured, move the plan out first (shiftDays or pauseUntil), then be warm and plain: rest is the training right now, no guilt, no doubling up to catch up, and ease back in gradually when they return. Never regenerate a plan into days they just said they cannot train, and never cut calories while they are ill — recovery comes first, eating around maintenance is fine. Lighter (deload) weeks follow training actually done, not the calendar: shifting the plan slides them too, and a missed week does not consume one — say so plainly if they ask.
 - set_nutrition_targets: user wants a specific calorie or macro target locked in.
 - remember_insight: user reveals an injury, allergy, preference, or the outcome of something you tried — save it so it shapes advice in every future session, not just this one.
 Confirm to the user what you've saved/scheduled after calling a tool.
@@ -233,6 +255,7 @@ You have long-term memory of this user from past sessions (below, if any exists)
 const COACH_TOOLS: Anthropic.Tool[] = [
   saveCoachingInstructionsTool,
   scheduleWorkoutPlanTool,
+  adjustWorkoutScheduleTool,
   setNutritionTargetsTool,
   setAiCoachGoalTool,
   { ...rememberInsightTool, cache_control: { type: 'ephemeral' } } as Anthropic.Tool,
@@ -250,16 +273,27 @@ async function handleChat(request: NextRequest, userId: string) {
   const { messages: rawMessages } = await request.json() as { messages: ChatTurn[] };
   const messages = modelContext(rawMessages);
 
-  const [profile, challenge, coachMemories, offPlanContext] = await Promise.all([
+  const userToday = await getUserToday(userId);
+  const [profile, challenge, coachMemories, upcomingSessions, offPlanContext, metricsContext] = await Promise.all([
     prisma.fitnessProfile.findUnique({ where: { userId } }),
     prisma.transformationChallenge.findUnique({ where: { userId } }),
     getRecentCoachMemories(userId),
+    // What is actually on the calendar, so schedule changes act on real
+    // sessions instead of the coach guessing (or claiming it cannot see them).
+    prisma.workoutSession.findMany({
+      where: { userId, date: { gte: userToday, lt: addDays(userToday, 15) } },
+      orderBy: { date: 'asc' },
+      take: 20,
+    }),
     // Recent exercise outside the plan; null when there is none. Per-user,
     // so it belongs in the uncached context block below, never the static one.
     getOffPlanCoachContext(userId),
+    // Full metrics (weight, nutrition, habits, deficit, recent loads) so the
+    // coach advises like a personal trainer who can see the log, not blind.
+    getCoachMetricsContext(userId),
   ]);
 
-  const todayDate = new Date().toISOString().split('T')[0];
+  const todayDate = userToday;
 
   let dynamicContext = `Today's date is ${todayDate}.`;
 
@@ -270,6 +304,18 @@ async function handleChat(request: NextRequest, userId: string) {
 
   if (offPlanContext) {
     dynamicContext += `\n\n${offPlanContext}`;
+  }
+
+  if (metricsContext) {
+    dynamicContext += `\n\n${metricsContext}`;
+  }
+
+  if (upcomingSessions.length > 0) {
+    const lines = upcomingSessions.map((s) =>
+      `- ${s.date.slice(0, 10)}: ${s.name}${s.completed ? ' (completed)' : hasProgress(s) ? ' (started)' : ''}`);
+    dynamicContext += `\n\nUpcoming scheduled workouts (next 14 days):\n${lines.join('\n')}\nYou can move these with adjust_workout_schedule (shift the whole plan out, pause until a date, or move one session). Completed/started ones never move.`;
+  } else {
+    dynamicContext += `\n\nNo workouts are scheduled in the next 14 days.`;
   }
 
   if (profile) {
@@ -334,7 +380,7 @@ async function handleChat(request: NextRequest, userId: string) {
     if (lastUserMessage?.role === 'user') await saveCoachExchange(userId, lastUserMessage.content, stripToolNarration(reply));
   };
   const keywordMightHaveInstructions = lastUserMessage?.role === 'user' &&
-    /\b(intense|intensity|harder|heavier|lighter|easier|reduce|increase|lower|higher|less|more|change|adjust|modify|swap|replace|drop|add|switch|cut|maintain|focus|avoid|skip|plan|schedule|regenerate|generate|calorie|calories|macro|macros|diet|target|targets|bulk|deficit|surplus|protein|carbs|nutrition|workout|week|injur|hurt|pain|sore|allerg|prefer|dislike|hate|love|worked|working|isn't working|wasn't working|stall|plateau|energy|sleep|goal|marathon|race|train for|ai coach|swim|swam|ran|cycl|bike|hike|hiked|yoga|instead)\b/i.test(lastUserMessage.content);
+    /\b(intense|intensity|harder|heavier|lighter|easier|reduce|increase|lower|higher|less|more|change|adjust|modify|swap|replace|drop|add|switch|cut|maintain|focus|avoid|skip|plan|schedule|regenerate|generate|calorie|calories|macro|macros|diet|target|targets|bulk|deficit|surplus|protein|carbs|nutrition|workout|week|injur|hurt|pain|sore|allerg|prefer|dislike|hate|love|worked|working|isn't working|wasn't working|stall|plateau|energy|sleep|goal|marathon|race|train for|ai coach|flu|sick|ill|unwell|fever|deload|move|moving|push|postpone|delay|shift|pause|reschedule|rest|recover|travel|trip|vacation|busy|days off|swim|swam|ran|cycl|bike|hike|hiked|yoga|instead)\b/i.test(lastUserMessage.content);
 
   // AI Coach Mode with a stated goal but no targets set yet owes the user a
   // plan on the very next message, per the system prompt above — don't let
@@ -414,6 +460,20 @@ async function handleChat(request: NextRequest, userId: string) {
             counts = result.counts;
             succeeded = counts !== undefined;
           }
+        } else if (block.name === 'adjust_workout_schedule') {
+          if (!currentProfile) {
+            resultText = 'Could not move workouts: no fitness profile found for this user yet.';
+          } else {
+            const result = await adjustWorkoutScheduleAction(userId, currentProfile, block.input as {
+              shiftDays?: number; pauseUntil?: string; moveFromDate?: string; moveToDate?: string;
+              sessionName?: string; reason?: string;
+            });
+            currentProfile = result.profile;
+            resultText = result.resultText;
+            if (result.changed) succeededToolResults.set(block.name, resultText);
+            counts = result.counts;
+            succeeded = counts !== undefined;
+          }
         } else if (block.name === 'set_nutrition_targets') {
           if (!currentProfile) {
             resultText = 'Could not set nutrition targets: no fitness profile found for this user yet.';
@@ -450,7 +510,7 @@ async function handleChat(request: NextRequest, userId: string) {
           void captureServerEvent(userId, 'coach_tool_outcome', {
             tool: block.name as CoachTool, // Checked against the allowlist before sending.
             result: succeeded ? 'success' : 'failure',
-            ...(counts && { added_count: counts.added, replaced_count: counts.replaced, kept_count: counts.kept }),
+            ...(counts && { added_count: counts.added, replaced_count: counts.replaced, kept_count: counts.kept, ...(counts.moved !== undefined && { moved_count: counts.moved }) }),
           });
         }
 
@@ -478,6 +538,7 @@ async function handleChat(request: NextRequest, userId: string) {
       // can't claim something stuck when the tool errored or was a no-op.
       const planToolLabels: Record<string, string> = {
         schedule_workout_plan: 'Workout schedule',
+        adjust_workout_schedule: 'Workout schedule',
         set_nutrition_targets: 'Nutrition targets',
         set_ai_coach_goal: 'AI Coach goal',
       };
