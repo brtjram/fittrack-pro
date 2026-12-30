@@ -142,6 +142,21 @@ export async function scheduleWorkouts(
     try { coachingNotes = JSON.parse(profileRow.coachingNotes); } catch { /* ignore */ }
   }
 
+  // Lighter-week cadence counts training weeks actually done, plus weeks
+  // already planned in this window projected as done — so a lighter week
+  // is scheduled into the plan and then slides with it if the plan shifts
+  // (flu, travel). Missed unstarted sessions are never projected: a week
+  // that didn't happen doesn't consume the lighter week.
+  let deloadHistory = [
+    ...completedHistory.map((s) => ({
+      date: s.date, completed: true, isDeload: s.isDeload, splitDay: s.splitDay,
+    })),
+    ...kept
+      .filter((s) => !s.completed && !isCardio(s)
+        && (hasProgress(s) || s.date.slice(0, 10) >= today))
+      .map((s) => ({ date: s.date, completed: true, isDeload: s.isDeload, splitDay: s.splitDay })),
+  ];
+
   const replaceableIds = new Set(replaceable.map((s) => s.id));
   let runningSessions = rawRecent
     // Cardio has no split day, so it would restart the rotation at day one.
@@ -156,8 +171,17 @@ export async function scheduleWorkouts(
   const unchanged: typeof existing = [];
   const toCreate: WorkoutSession[] = [];
   for (const date of dates) {
-    const generated = generateNextWorkout(userProfile, runningSessions, coachingNotes, replaceIncomplete ? date : undefined, { completedSessionCount });
+    // Always the session's own date: it decides the week number and where
+    // the session sits in the lighter-week cadence. Defaulting to real
+    // today mislabels sessions when scheduling on a Sunday (Mon–Sat belong
+    // to the next ISO week) or filling a second week.
+    const generated = generateNextWorkout(userProfile, runningSessions, coachingNotes, date, {
+      completedSessionCount, deloadHistory,
+    });
     generated.date = date;
+    deloadHistory = [...deloadHistory, {
+      date, completed: true, isDeload: generated.isDeload, splitDay: generated.splitDay,
+    }];
 
     // Marked completed for chaining only: generateNextWorkout reads the last
     // completed session to pick the next split day. When replacing, exercises are

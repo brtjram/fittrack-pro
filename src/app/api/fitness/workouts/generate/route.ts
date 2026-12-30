@@ -25,11 +25,13 @@ export async function POST() {
     return NextResponse.json({ ...existingToday, exercises: parseExercises(existingToday.exercises) });
   }
 
-  // Fetch recent sessions and parse exercises JSON
+  // Fetch recent sessions and parse exercises JSON. 60, matching the plan
+  // service: the lighter-week cadence needs to see back past the last
+  // lighter week even for 6-day-a-week users with planned sessions ahead.
   const raw = await prisma.workoutSession.findMany({
     where: { userId },
     orderBy: { date: 'desc' },
-    take: 30,
+    take: 60,
   });
 
   const recentSessions: WorkoutSession[] = raw.map((s) => ({

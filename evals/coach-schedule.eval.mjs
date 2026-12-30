@@ -57,6 +57,11 @@ const service = await loadApp('src/lib/services/workout-plan-service.ts', {
   '@/lib/mcp/read-tools': { localToday: (timeZone) => new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date()) },
   './fitness-profile-adapter': adapter,
 });
+const coreUtils = await loadApp('packages/core/src/utils.ts');
+const coreMacros = await loadApp('packages/core/src/algorithms/macro-calculator.ts', { '../utils': { ...coreUtils } });
+const adaptive = await loadApp('packages/core/src/algorithms/adaptive-plan.ts', { './macro-calculator': { ...coreMacros } });
+const energy = await loadApp('packages/core/src/algorithms/energy-balance.ts', { './adaptive-plan': { ...adaptive } });
+const reschedule = await loadApp('packages/core/src/algorithms/reschedule.ts', { './energy-balance': { ...energy } });
 const phase = { phase: 1, label: 'Test', targets: { calorieDeficit: 500, steps: 9000, workoutsPerWeek: 5 } };
 const coach = await loadApp('src/lib/services/coach-actions-service.ts', {
   '@/lib/algorithms/macro-calculator': { calculateMacroTargets: () => ({ calories: 2000, protein: 150, carbs: 200, fat: 60 }), calculateTDEE: () => 2500 },
@@ -64,6 +69,7 @@ const coach = await loadApp('src/lib/services/coach-actions-service.ts', {
   '@/lib/algorithms/step-target': { computeStepTarget: () => 8000 },
   './workout-plan-service': service,
   './coach-memory-service': { addCoachMemory: async (_user, entry) => { memories.push(entry.content); } },
+  '@fittrack/core': { ...reschedule, ...adaptive },
 });
 prisma.nutritionAdjustment = { create: async () => {} };
 
@@ -159,9 +165,11 @@ describe(`coach schedule: replacing a plan [${TARGET}]`, () => {
   });
 
   it('does not stack an intensity change or a deload onto the second week', async () => {
-    // A lighter week needs training history to recover from (audit #5):
-    // seed 3 completed sessions, ending on lower-b so upper-a comes next.
+    // Lighter weeks follow training done, not the calendar: two completed
+    // hard weeks (Nov 30 + Dec 7) make this week the third hard week and
+    // next week the lighter one. Ends on lower-b so upper-a comes next.
     rows = [
+      session('h0', '2026-11-30', { completed: true, splitDay: 'upper-a', exercises: '[]' }),
       session('h1', '2026-12-07', { completed: true, splitDay: 'upper-b', exercises: '[]' }),
       session('h2', '2026-12-09', { completed: true, splitDay: 'lower-a', exercises: '[]' }),
       session('h3', '2026-12-11', { completed: true, splitDay: 'lower-b', exercises: '[]' }),
@@ -170,7 +178,7 @@ describe(`coach schedule: replacing a plan [${TARGET}]`, () => {
     const bench = added().filter((r) => r.splitDay === 'upper-a').map((r) => JSON.parse(r.exercises)[0].sets[0].targetWeight);
     // 145 lb plus 10%, then the same 145 with one deload and one 10%.
     assert.deepEqual(bench, [160, 125]);
-    // ISO weeks 51 and 52: only the second is a deload week.
+    // Only the second scheduled week is the lighter week.
     assert.deepEqual(added().map((r) => r.isDeload), [false, false, true, true, true, true]);
   });
 });

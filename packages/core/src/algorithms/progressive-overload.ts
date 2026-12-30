@@ -13,7 +13,8 @@ const DELOAD_VOLUME_REDUCTION = 0.4; // 40%
 export const FAILURE_WEIGHT_REDUCTION = 0.1; // 10%
 const CONSECUTIVE_SUCCESS_THRESHOLD = 2;
 const CONSECUTIVE_FAILURE_THRESHOLD = 2;
-const DELOAD_EVERY_N_WEEKS = 4;
+/** A lighter week every Nth *training* week (see isLighterWeekForDate). */
+export const DELOAD_EVERY_N_WEEKS = 4;
 
 export function calculateProgression(
   exerciseId: string,
@@ -66,10 +67,6 @@ export function calculateProgression(
   }
 
   return { newWeight: currentWeight, reason: 'Keep current weight. Working toward target reps.', isPR: false };
-}
-
-export function shouldDeload(weekNumber: number): boolean {
-  return weekNumber > 0 && weekNumber % DELOAD_EVERY_N_WEEKS === 0;
 }
 
 export function applyDeload(weight: number, sets: number): { weight: number; sets: number } {
